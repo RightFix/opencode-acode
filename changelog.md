@@ -1,5 +1,7 @@
 # Changelog
 
+> **Current install command (v2.0.2+):** `npm install -g @opencode/cli@latest`. Older entries below mention `opencode-ai` (legacy OpenCode v1) for historical context only.
+
 ## 2.0.2
 
 - Install and update OpenCode 2 via `npm install -g @opencode/cli@latest` (the `opencode-ai` package is legacy v1).
