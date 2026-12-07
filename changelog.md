@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.0.3
 
 - Replace npm installation with the standalone Linux musl OpenCode binary.
 - New installer page with download progress, phase status, log output, cancel/retry, and launch button.
