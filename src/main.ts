@@ -24,7 +24,12 @@ interface TerminalModule {
 interface AcodeCommand {
   name: string;
   description: string;
-  exec: () => void | Promise<void>;
+  exec: (view?: unknown, args?: unknown) => void | Promise<void>;
+}
+
+interface CommandApi {
+  add: (cmd: AcodeCommand) => void;
+  remove: (name: string) => void;
 }
 
 interface EditorManager {
@@ -69,7 +74,7 @@ interface Toast {
   (message: string, duration?: number): void;
 }
 
-let toast: Toast;
+let toast: Toast | undefined;
 
 let acode: AcodeModule;
 let editorManager: EditorManager;
@@ -81,6 +86,8 @@ let terminal: TerminalModule;
 class OpenCodeAlpinePlugin {
   private sideBtn: { show: () => void; hide: () => void } | null = null;
   private autoInstalled = false;
+  private commandApi: CommandApi | null = null;
+  private registeredCommands: AcodeCommand[] = [];
 
   async init(firstInit = false): Promise<void> {
     const win = window as Window & { acode?: AcodeModule; editorManager?: EditorManager };
@@ -91,7 +98,11 @@ class OpenCodeAlpinePlugin {
     confirm = acode.require('confirm') as AcodeConfirm;
     select = acode.require('select') as AcodeSelect;
     terminal = acode.require('terminal') as TerminalModule;
-    toast = acode.require('toast') as Toast;
+    try {
+      toast = acode.require('toast') as Toast | undefined;
+    } catch {
+      toast = undefined;
+    }
 
     this.registerCommands();
     this.setupSideButton();
@@ -117,7 +128,6 @@ class OpenCodeAlpinePlugin {
   }
 
   private setupSideButton(): void {
-    const self = this;
     const SideButton = acode.require('sideButton') as (options: {
       text: string;
       icon: string;
@@ -153,7 +163,7 @@ class OpenCodeAlpinePlugin {
         return;
       }
       
-      const dir = self.getDirectory(filePath);
+      const dir = this.getDirectory(filePath);
       if (!dir) {
         alert('OpenCode', 'Could not determine a directory for this file.');
         return;
@@ -180,44 +190,64 @@ class OpenCodeAlpinePlugin {
     this.sideBtn.show();
   }
 
-  registerCommands(): void {
-    if (!editorManager) return;
+  /** Resolve the command API once and reuse it for both registration and removal. */
+  private getCommands(): CommandApi | null {
+    if (this.commandApi) return this.commandApi;
 
-    const self = this;
-    const commands: AcodeCommand[] = [
-      { name: 'opencode-install', description: 'OpenCode: Install', exec: () => self.installOpenCode() },
-      { name: 'opencode-version', description: 'OpenCode: Check Version', exec: () => self.checkVersion() },
-      { name: 'opencode-update', description: 'OpenCode: Update', exec: () => self.updateOpenCode() },
-      { name: 'opencode-uninstall', description: 'OpenCode: Uninstall', exec: () => self.uninstallOpenCode() },
-      { name: 'opencode-menu', description: 'OpenCode: Show Menu', exec: () => self.showMenu() },
-    ];
-
-    // Modern Acode (CodeMirror): acode.require('commands').addCommand({name, description, exec})
     try {
       const cmds = acode.require('commands') as CommandsModule | null | undefined;
-      if (cmds && typeof cmds.addCommand === 'function') {
-        commands.forEach(cmd => cmds.addCommand!(cmd));
-        return;
+      if (cmds && typeof cmds.addCommand === 'function' && typeof cmds.removeCommand === 'function') {
+        this.commandApi = {
+          add: (cmd) => cmds.addCommand!(cmd),
+          remove: (name) => cmds.removeCommand!(name),
+        };
+        return this.commandApi;
       }
-      if (cmds && cmds.registry && typeof cmds.registry.add === 'function') {
-        commands.forEach(cmd => cmds.registry!.add(cmd));
-        return;
+      if (cmds?.registry && typeof cmds.registry.add === 'function') {
+        this.commandApi = {
+          add: (cmd) => cmds.registry!.add(cmd),
+          remove: (name) => cmds.registry!.remove(name),
+        };
+        return this.commandApi;
       }
     } catch { /* module missing on legacy builds, fall through */ }
 
     try {
-      if (typeof acode.addCommand === 'function') {
-        commands.forEach(cmd => acode.addCommand!(cmd));
-        return;
+      if (typeof acode.addCommand === 'function' && typeof acode.removeCommand === 'function') {
+        this.commandApi = {
+          add: (cmd) => acode.addCommand!(cmd),
+          remove: (name) => acode.removeCommand!(name),
+        };
+        return this.commandApi;
       }
     } catch { /* fall through */ }
 
-    // Legacy Acode (Ace): editorManager.editor.commands.addCommand(...)
+    const editorCommands = editorManager?.editor?.commands;
+    if (editorCommands && typeof editorCommands.addCommand === 'function') {
+      this.commandApi = {
+        add: (cmd) => editorCommands.addCommand(cmd),
+        remove: (name) => editorCommands.removeCommand(name),
+      };
+      return this.commandApi;
+    }
+
+    return null;
+  }
+
+  registerCommands(): void {
+    const commands = this.getCommands();
+    if (!commands) return;
+
+    this.registeredCommands = [
+      { name: 'opencode-install', description: 'OpenCode: Install', exec: () => this.installOpenCode() },
+      { name: 'opencode-version', description: 'OpenCode: Check Version', exec: () => this.checkVersion() },
+      { name: 'opencode-update', description: 'OpenCode: Update', exec: () => this.updateOpenCode() },
+      { name: 'opencode-uninstall', description: 'OpenCode: Uninstall', exec: () => this.uninstallOpenCode() },
+      { name: 'opencode-menu', description: 'OpenCode: Show Menu', exec: () => this.showMenu() },
+    ];
+
     try {
-      const editorCommands = editorManager.editor?.commands;
-      if (editorCommands && typeof editorCommands.addCommand === 'function') {
-        commands.forEach(cmd => editorCommands.addCommand({ name: cmd.name, description: cmd.description, exec: cmd.exec }));
-      }
+      this.registeredCommands.forEach(cmd => commands.add(cmd));
     } catch (e) { console.error('OpenCode: command registration failed', e); }
   }
 
@@ -227,19 +257,19 @@ class OpenCodeAlpinePlugin {
     try {
       const confirmed = await confirm('Welcome!', 'OpenCode is not installed. Install it now via npm?');
       if (!confirmed) {
-        toast('OpenCode install skipped. Use OpenCode: Install anytime.');
+        toast?.('OpenCode install skipped. Use OpenCode: Install anytime.');
         return;
       }
       const term = await terminal.create({ name: 'Install OpenCode' });
       await terminal.write(term.id, "apk update\r\n");
       await terminal.write(term.id, "apk add nodejs npm git libc6-compat\r\n");
-      await terminal.write(term.id, "npm install -g opencode-ai\r\n");
+      await terminal.write(term.id, "npm install -g @opencode/cli@latest\r\n");
       await terminal.write(term.id, "opencode --version\r\n");
       await terminal.write(term.id, 'exit \r\n');
       this.autoInstalled = true;
-      toast('OpenCode installed!');
+      toast?.('OpenCode installed!');
     } catch (e) {
-      toast('Auto-install failed. Use OpenCode: Install manually.');
+      toast?.('Auto-install failed. Use OpenCode: Install manually.');
     }
   }
 
@@ -265,18 +295,18 @@ class OpenCodeAlpinePlugin {
       const term = await terminal.create({ name: 'Install OpenCode' });
       await terminal.write(term.id, "apk update\r\n");
       await terminal.write(term.id, "apk add nodejs npm git libc6-compat\r\n");
-      await terminal.write(term.id, "npm install -g opencode-ai\r\n");
+      await terminal.write(term.id, "npm install -g @opencode/cli@latest\r\n");
       await terminal.write(term.id, "opencode --version\r\n");
       await terminal.write(term.id, 'exit \r\n');
-      toast('Installing OpenCode...');
-    } catch (error) { toast('Error: ' + String(error)); }
+      toast?.('Installing OpenCode...');
+    } catch (error) { toast?.('Error: ' + String(error)); }
   }
 
   async checkVersion(): Promise<void> {
     try {
       const term = await terminal.create({ name: 'Check Version' });
       await terminal.write(term.id, "opencode --version \r\n");
-    } catch (error) { toast('Error: ' + String(error)); }
+    } catch (error) { toast?.('Error: ' + String(error)); }
   }
 
   async updateOpenCode(): Promise<void> {
@@ -285,11 +315,11 @@ class OpenCodeAlpinePlugin {
       if (!confirmed) return;
 
       const term = await terminal.create({ name: 'Update OpenCode' });
-      await terminal.write(term.id, "npm install -g opencode-ai@latest \r\n");
+      await terminal.write(term.id, "npm install -g @opencode/cli@latest\r\n");
       await terminal.write(term.id, "opencode --version \r\n");
       await terminal.write(term.id, "exit \r\n");
-      toast('Updating OpenCode...');
-    } catch (error) { toast('Error: ' + String(error)); }
+      toast?.('Updating OpenCode...');
+    } catch (error) { toast?.('Error: ' + String(error)); }
   }
 
   async uninstallOpenCode(): Promise<void> {
@@ -299,11 +329,11 @@ class OpenCodeAlpinePlugin {
     if (!confirmed) return;
     try {
       const term = await terminal.create({ name: 'Uninstall OpenCode' });
-      await terminal.write(term.id, "npm uninstall -g opencode-ai \r\n");
-      await terminal.write(term.id, "opencode --version || true\r\n");
+      await terminal.write(term.id, "npm uninstall -g @opencode/cli\r\n");
+      await terminal.write(term.id, 'echo "OpenCode uninstalled"\r\n');
       await terminal.write(term.id, "exit \r\n");
-      toast('OpenCode uninstalled.');
-    } catch (error) { toast('Uninstall failed: ' + String(error)); }
+      toast?.('OpenCode uninstalled.');
+    } catch (error) { toast?.('Uninstall failed: ' + String(error)); }
   }
 
   async destroy(): Promise<void> {
@@ -312,41 +342,14 @@ class OpenCodeAlpinePlugin {
       this.sideBtn = null;
     }
 
-    if (!editorManager) return;
-
-    const commandNames = [
-      'opencode-install',
-      'opencode-version',
-      'opencode-update',
-      'opencode-uninstall',
-      'opencode-menu'
-    ];
-
-    try {
-      const cmds = acode.require('commands') as CommandsModule | null | undefined;
-      if (cmds && typeof cmds.removeCommand === 'function') {
-        commandNames.forEach(name => cmds.removeCommand!(name));
-        return;
-      }
-      if (cmds && cmds.registry && typeof cmds.registry.remove === 'function') {
-        commandNames.forEach(name => cmds.registry!.remove(name));
-        return;
-      }
-    } catch { /* fall through */ }
-
-    try {
-      if (typeof acode.removeCommand === 'function') {
-        commandNames.forEach(name => acode.removeCommand!(name));
-        return;
-      }
-    } catch { /* fall through */ }
-
-    try {
-      const editorCommands = editorManager.editor?.commands;
-      if (editorCommands && typeof editorCommands.removeCommand === 'function') {
-        commandNames.forEach(name => editorCommands.removeCommand(name));
-      }
-    } catch (e) { console.error('OpenCode: command removal failed', e); }
+    const commands = this.commandApi;
+    if (commands) {
+      try {
+        this.registeredCommands.forEach(cmd => commands.remove(cmd.name));
+      } catch (e) { console.error('OpenCode: command removal failed', e); }
+    }
+    this.registeredCommands = [];
+    this.commandApi = null;
   }
 }
 

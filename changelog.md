@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.0.2
+
+- Install and update OpenCode 2 via `npm install -g @opencode/cli@latest` (the `opencode-ai` package is legacy v1).
+- Uninstall with `npm uninstall -g @opencode/cli`.
+- Resolve the command API once and reuse it for registration and removal, so commands cannot leak on unmount.
+- Guard the toast module so a missing `toast` cannot abort plugin init.
+
 ## 2.0.1
 
 - Auto-install on plugin download: `setPluginInit` now reads `firstInit` flag and calls `autoInstall()`.

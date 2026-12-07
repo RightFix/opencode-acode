@@ -56,16 +56,16 @@ After installation, access the plugin via:
 1. **Command Palette** (Ctrl+Shift+P) - Search for "OpenCode"
 
 2. **Commands available:**
-   - `OpenCode: Install` - Installs OpenCode via npm on Alpine Linux
+   - `OpenCode: Install` - Installs OpenCode 2 via npm (`@opencode/cli`) on Alpine Linux
    - `OpenCode: Check Version` - Shows installed OpenCode version
-   - `OpenCode: Update` - Updates OpenCode to latest version via npm
+   - `OpenCode: Update` - Updates OpenCode 2 to the latest version via npm
    - `OpenCode: Uninstall` - Removes OpenCode from your device
    - `OpenCode: Show Menu` - Opens interactive menu with all options
 
 ## Getting Started
 
 1. Install OpenCode using the **"OpenCode: Install"** command
-2. Wait for the terminal to finish (`npm install -g opencode-ai`)
+2. Wait for the terminal to finish (`npm install -g @opencode/cli@latest`)
 3. Verify with **"OpenCode: Check Version"**
 4. Start using OpenCode in the terminal
 
@@ -73,7 +73,7 @@ After installation, access the plugin via:
 
 - If installation fails, ensure you have an active internet connection
 - Make sure Acode's terminal is properly configured
-- If `npm install -g opencode-ai` fails, check that Node.js and npm are installed: `node --version && npm --version`
+- If `npm install -g @opencode/cli@latest` fails, check that Node.js 18+ and npm are installed: `node --version && npm --version`
 - If the side-button icon is missing, reload Acode or reinstall the plugin
 - Check the terminal output for any error messages
 
