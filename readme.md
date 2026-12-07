@@ -6,9 +6,10 @@ A plugin to install and manage [OpenCode](https://opencode.ai) on Alpine Linux i
 
 ## Features
 
-- One-click OpenCode installation on Alpine Linux
+- Standalone OpenCode binary installation on Alpine Linux (no Node.js/npm)
+- Installer page with real download progress, phase status, and log
 - Check OpenCode version
-- Update OpenCode to latest version
+- Update OpenCode to the latest standalone binary
 - Uninstall OpenCode
 
 ## Requirements
@@ -56,24 +57,24 @@ After installation, access the plugin via:
 1. **Command Palette** (Ctrl+Shift+P) - Search for "OpenCode"
 
 2. **Commands available:**
-   - `OpenCode: Install` - Installs OpenCode 2 via npm (`@opencode/cli`) on Alpine Linux
+   - `OpenCode: Install` - Installs the standalone OpenCode binary on Alpine Linux with a progress page
    - `OpenCode: Check Version` - Shows installed OpenCode version
-   - `OpenCode: Update` - Updates OpenCode 2 to the latest version via npm
+   - `OpenCode: Update` - Updates OpenCode to the latest standalone binary
    - `OpenCode: Uninstall` - Removes OpenCode from your device
    - `OpenCode: Show Menu` - Opens interactive menu with all options
 
 ## Getting Started
 
 1. Install OpenCode using the **"OpenCode: Install"** command
-2. Wait for the terminal to finish (`npm install -g @opencode/cli@latest`)
+2. Watch the download progress on the installer page
 3. Verify with **"OpenCode: Check Version"**
-4. Start using OpenCode in the terminal
+4. Start using OpenCode from the installer's **Open OpenCode** button, the side button, or a terminal
 
 ## Troubleshooting
 
 - If installation fails, ensure you have an active internet connection
-- Make sure Acode's terminal is properly configured
-- If `npm install -g @opencode/cli@latest` fails, check that Node.js 18+ and npm are installed: `node --version && npm --version`
+- If the progress page cannot run in the background, the installer falls back to a visible terminal
+- Download tools (`curl`/`tar`) are installed automatically with `apk` when missing
 - If the side-button icon is missing, reload Acode or reinstall the plugin
 - Check the terminal output for any error messages
 
@@ -84,7 +85,11 @@ After installation, access the plugin via:
 ```
 opencode-alpine-installer-Acode/
 ├── src/
-│   └── main.ts        # Plugin source code
+│   ├── main.ts            # Plugin lifecycle, commands, side button
+│   ├── installer.ts       # Standalone binary installer (Executor)
+│   ├── installer.sh       # POSIX sh download/extract/verify script
+│   └── ui/
+│       └── installPage.ts # Download progress page
 ├── plugin.json        # Plugin configuration
 ├── package.json       # NPM dependencies
 ├── esbuild.config.mjs # Build configuration

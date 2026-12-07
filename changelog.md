@@ -1,6 +1,12 @@
 # Changelog
 
-> **Current install command (v2.0.2+):** `npm install -g @opencode/cli@latest`. Older entries below mention `opencode-ai` (legacy OpenCode v1) for historical context only.
+## Unreleased
+
+- Replace npm installation with the standalone Linux musl OpenCode binary.
+- New installer page with download progress, phase status, log output, cancel/retry, and launch button.
+- Install/update now verify checksum and staged binary before atomically replacing `~/.opencode/bin/opencode`.
+- Legacy npm-global OpenCode packages are removed after a successful binary install.
+- Terminal fallback remains when the background executor is unavailable.
 
 ## 2.0.2
 
