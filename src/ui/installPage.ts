@@ -24,8 +24,8 @@ export interface InstallPageCallbacks {
 
 const PHASE_LABELS: Record<InstallPhase, string> = {
   preparing: 'Preparing…',
-  downloading: 'Downloading OpenCode…',
-  extracting: 'Extracting…',
+  'installing-deps': 'Installing Node.js and npm…',
+  'installing-opencode': 'Installing OpenCode with npm…',
   verifying: 'Verifying…',
   uninstalling: 'Uninstalling…',
   done: 'Complete',
@@ -102,7 +102,19 @@ export class InstallPageUI {
   setPhase(phase: InstallPhase, detail?: string): void {
     if (this.statusEl) this.statusEl.textContent = PHASE_LABELS[phase] ?? 'Working…';
     if (this.detailEl) this.detailEl.textContent = detail ?? '';
-    if (phase === 'downloading') this.trackEl?.classList.remove('oc-done', 'oc-error');
+  }
+
+  setIndeterminate(active: boolean, text?: string): void {
+    if (!this.trackEl || !this.statsEl || !this.fillEl) return;
+    this.trackEl.classList.toggle('oc-indeterminate', active);
+    this.trackEl.classList.remove('oc-done', 'oc-error');
+    if (active) {
+      this.fillEl.style.width = '';
+      this.statsEl.textContent = text || 'Working…';
+    } else {
+      this.fillEl.style.width = '0%';
+      this.statsEl.textContent = text || 'Starting…';
+    }
   }
 
   setProgress(downloaded: number, total: number): void {
@@ -160,7 +172,7 @@ export class InstallPageUI {
     this.logs = [];
     if (this.logEl) this.logEl.textContent = '';
     if (this.fillEl) this.fillEl.style.width = '0%';
-    this.trackEl?.classList.remove('oc-indeterminate', 'oc-done', 'oc-error');
+    this.trackEl?.classList.remove('oc-indeterminate', 'oc-done', 'oc-error', 'oc-running');
     if (this.statsEl) this.statsEl.textContent = 'Starting…';
     if (this.detailEl) this.detailEl.textContent = '';
     if (this.statusEl) {

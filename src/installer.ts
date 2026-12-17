@@ -1,9 +1,9 @@
-import installerScript from './installer.sh';
+export type InstallMode = 'install' | 'update' | 'uninstall';
 
 export type InstallPhase =
   | 'preparing'
-  | 'downloading'
-  | 'extracting'
+  | 'installing-deps'
+  | 'installing-opencode'
   | 'verifying'
   | 'uninstalling'
   | 'done'
@@ -31,14 +31,6 @@ export interface InstallHandlers {
   onLog: (line: string) => void;
 }
 
-export type InstallerEvent =
-  | { kind: 'phase'; phase: InstallPhase }
-  | { kind: 'progress'; downloaded: number; total: number }
-  | { kind: 'version'; version: string }
-  | { kind: 'done' }
-  | { kind: 'error'; message: string }
-  | { kind: 'log'; line: string };
-
 interface ExecutorLike {
   start(command: string, onData: (type: string, data: string) => void, alpine?: boolean): Promise<string>;
   write(uuid: string, input: string): Promise<string>;
@@ -46,6 +38,11 @@ interface ExecutorLike {
   execute(command: string, alpine?: boolean): Promise<string>;
   isRunning?: (uuid: string) => Promise<boolean>;
 }
+
+class CancelledError extends Error {}
+
+const NPM_ALLOW_SCRIPTS_MIN_VERSION = '11.16.0';
+const INSTALL_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function getExecutor(): ExecutorLike | null {
   try {
@@ -55,68 +52,38 @@ export function getExecutor(): ExecutorLike | null {
   return null;
 }
 
-export function buildInstallScript(): string {
-  return installerScript.endsWith('\n') ? installerScript : `${installerScript}\n`;
-}
-
-export function buildUninstallScript(): string {
-  return [
-    'BIN_DIR=${HOME:-/root}/.opencode/bin',
-    'rm -f "$BIN_DIR/opencode" "$BIN_DIR/opencode2"',
-    'rm -f "$BIN_DIR"/.opencode.new.* 2>/dev/null || true',
-    'if command -v npm >/dev/null 2>&1; then',
-    '  for PKG in @opencode/cli @opencode-ai/cli; do',
-    '    if npm list -g "$PKG" >/dev/null 2>&1; then npm uninstall -g "$PKG" >/dev/null 2>&1 || true; fi',
-    '  done',
-    'fi',
-    'echo "OpenCode uninstalled"',
-    '',
-  ].join('\n');
-}
-
-function stripAnsi(text: string): string {
-  return text.replace(/\[[0-9;]*m/g, '');
-}
-
-function toNonNegativeInt(value: string | undefined): number {
-  const n = Number.parseInt(value ?? '', 10);
-  return Number.isFinite(n) && n > 0 ? n : 0;
-}
-
-export function parseInstallerLine(raw: string): InstallerEvent {
-  const line = stripAnsi(raw).trim();
-  if (!line) return { kind: 'log', line: '' };
-  if (line.startsWith('OC_PHASE ')) {
-    const phase = line.slice('OC_PHASE '.length).trim();
-    const mapped: InstallPhase =
-      phase === 'downloading' ? 'downloading' :
-      phase === 'extracting' ? 'extracting' :
-      phase === 'verifying' ? 'verifying' :
-      phase === 'uninstalling' ? 'uninstalling' : 'preparing';
-    return { kind: 'phase', phase: mapped };
+export function compareVersions(a: string, b: string): number {
+  const pa = String(a).replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b).replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const len = Math.max(pa.length, pb.length);
+  for (let i = 0; i < len; i++) {
+    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
+    if (d !== 0) return d > 0 ? 1 : -1;
   }
-  if (line.startsWith('OC_PROGRESS ')) {
-    const parts = line.slice('OC_PROGRESS '.length).trim().split(/\s+/);
-    return {
-      kind: 'progress',
-      downloaded: toNonNegativeInt(parts[0]),
-      total: toNonNegativeInt(parts[1]),
-    };
-  }
-  if (line.startsWith('OC_VERSION ')) {
-    return { kind: 'version', version: line.slice('OC_VERSION '.length).trim() };
-  }
-  if (line === 'OC_DONE') return { kind: 'done' };
-  if (line.startsWith('OC_ERROR')) {
-    return { kind: 'error', message: line.slice('OC_ERROR'.length).trim() || 'Installation failed' };
-  }
-  return { kind: 'log', line };
+  return 0;
 }
 
-export class BinaryInstaller {
+export function selectInstallCommand(npmVersion: string | null): string {
+  const supportsAllowScripts = !!npmVersion && compareVersions(npmVersion, NPM_ALLOW_SCRIPTS_MIN_VERSION) >= 0;
+  return supportsAllowScripts
+    ? 'npm install -g --loglevel verbose --allow-scripts=@opencode/cli @opencode/cli'
+    : 'npm install -g --loglevel verbose @opencode/cli';
+}
+
+function cleanLines(output: unknown): string[] {
+  return String(output ?? '')
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function lastLine(output: unknown, fallback: string): string {
+  return cleanLines(output).pop() || fallback;
+}
+
+export class NpmInstaller {
   private uuid: string | null = null;
   private cancelRequested = false;
-  private finished = false;
 
   isRunning(): boolean {
     return this.uuid !== null;
@@ -127,11 +94,10 @@ export class BinaryInstaller {
     if (!executor) return null;
     try {
       const out = await executor.execute(
-        'BIN="$HOME/.opencode/bin/opencode"; if [ -x "$BIN" ]; then "$BIN" --version 2>/dev/null; elif command -v opencode >/dev/null 2>&1; then opencode --version 2>/dev/null; fi | head -n 1',
+        'command -v opencode >/dev/null 2>&1 && opencode --version 2>/dev/null | head -n 1',
         true,
       );
-      const text = String(out ?? '').trim().split(/\r?\n/).map((l) => l.trim()).filter(Boolean).pop();
-      return text || null;
+      return cleanLines(out).pop() || null;
     } catch {
       return null;
     }
@@ -150,8 +116,8 @@ export class BinaryInstaller {
     const executor = getExecutor();
     if (!executor) return false;
     try {
-      const out = await executor.execute(buildUninstallScript(), true);
-      String(out ?? '').split(/\r?\n/).map((l) => l.trim()).filter(Boolean).forEach((l) => onLog?.(l));
+      const out = await executor.execute('npm uninstall -g opencode-ai @opencode/cli', true);
+      cleanLines(out).forEach((line) => onLog?.(line));
       return true;
     } catch (e) {
       onLog?.(e instanceof Error ? e.message : String(e));
@@ -167,116 +133,109 @@ export class BinaryInstaller {
     if (this.uuid) {
       return { success: false, error: 'An OpenCode install is already running.' };
     }
-
     this.cancelRequested = false;
-    this.finished = false;
-    let buffer = '';
-    let phase: InstallPhase = 'preparing';
-    let downloaded = 0;
-    let total = 0;
-    let version: string | undefined;
-    let doneReceived = false;
-    let lastError = '';
-    const recentLogs: string[] = [];
 
-    return new Promise<InstallResult>((resolve) => {
+    const progress = (phase: InstallPhase, message?: string, version?: string) => {
+      handlers.onProgress({ phase, downloaded: 0, total: 0, percent: null, message, version });
+    };
+
+    try {
+      progress('preparing', 'Checking the Alpine runtime…');
+      let npmVersion = '';
+      try {
+        npmVersion = lastLine(
+          await executor.execute('command -v npm >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 && npm -v', true),
+          '',
+        );
+      } catch {
+        await this.stream(executor, 'apk add --no-cache --verbose nodejs npm curl', 'installing-deps', handlers);
+        npmVersion = lastLine(await executor.execute('npm -v', true), '');
+      }
+
+      const command = selectInstallCommand(npmVersion);
+      await this.stream(executor, command, 'installing-opencode', handlers);
+
+      progress('verifying', 'Checking the installed CLI…');
+      const version = await this.getInstalledVersion();
+      if (!version) {
+        throw new Error('OpenCode installed but `opencode --version` could not be verified.');
+      }
+      return { success: true, version };
+    } catch (e) {
+      if (e instanceof CancelledError || this.cancelRequested) {
+        return { success: false, cancelled: true, error: 'Installation cancelled.' };
+      }
+      return { success: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
+
+  private stream(
+    executor: ExecutorLike,
+    command: string,
+    phase: InstallPhase,
+    handlers: InstallHandlers,
+  ): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+      let buffer = '';
       let settled = false;
       let timer: ReturnType<typeof setTimeout> | null = null;
-      const finish = (result: InstallResult) => {
+      const recent: string[] = [];
+
+      handlers.onProgress({ phase, downloaded: 0, total: 0, percent: null });
+
+      const finish = (fn: () => void) => {
         if (settled) return;
         settled = true;
         if (timer) clearTimeout(timer);
-        this.finished = true;
         this.uuid = null;
-        resolve(result);
-      };
-
-      const emitProgress = () => {
-        const percent = total > 0 ? Math.max(0, Math.min(100, Math.round((downloaded * 100) / total))) : null;
-        handlers.onProgress({ phase, downloaded, total, percent, version, message: lastError || undefined });
+        fn();
       };
 
       const handleLine = (raw: string) => {
-        const event = parseInstallerLine(raw);
-        switch (event.kind) {
-          case 'phase':
-            phase = event.phase;
-            emitProgress();
-            break;
-          case 'progress':
-            phase = 'downloading';
-            downloaded = event.downloaded;
-            total = event.total;
-            emitProgress();
-            break;
-          case 'version':
-            version = event.version;
-            break;
-          case 'done':
-            doneReceived = true;
-            break;
-          case 'error':
-            lastError = event.message;
-            handlers.onLog(event.message);
-            break;
-          case 'log':
-            if (event.line) {
-              recentLogs.push(event.line);
-              if (recentLogs.length > 40) recentLogs.shift();
-              handlers.onLog(event.line);
-            }
-            break;
-        }
+        const line = raw.replace(/\r$/, '').trim();
+        if (!line) return;
+        recent.push(line);
+        if (recent.length > 40) recent.shift();
+        handlers.onLog(line);
       };
 
       const onData = (type: string, data: string) => {
         if (type === 'exit') {
           const code = String(data ?? '').trim();
           if (this.cancelRequested) {
-            finish({ success: false, cancelled: true, error: 'Installation cancelled.' });
-          } else if (code === '0' && doneReceived) {
-            finish({ success: true, version });
+            finish(() => reject(new CancelledError('Installation cancelled.')));
+          } else if (code === '0') {
+            finish(resolve);
           } else {
-            const fallback = recentLogs[recentLogs.length - 1];
-            finish({ success: false, error: lastError || fallback || `Installer exited (${code || 'unknown'}).` });
+            finish(() => reject(new Error(recent[recent.length - 1] || `Command failed (${code || 'unknown'}): ${command}`)));
           }
           return;
         }
         buffer += String(data ?? '');
         let idx: number;
         while ((idx = buffer.indexOf('\n')) >= 0) {
-          const line = buffer.slice(0, idx).replace(/\r$/, '');
+          const line = buffer.slice(0, idx);
           buffer = buffer.slice(idx + 1);
-          if (line.trim()) handleLine(line);
-        }
-        if (type === 'stderr' && buffer.trim()) {
-          // Progress streams sometimes arrive without trailing newlines; flush on stderr.
-          const pending = buffer;
-          buffer = '';
-          handleLine(pending);
+          handleLine(line);
         }
       };
 
       void (async () => {
         try {
-          handlers.onProgress({ phase, downloaded, total, percent: null });
-          const uuid = await executor.start('sh -s', onData, true);
+          const uuid = await executor.start(command, onData, true);
           this.uuid = uuid;
           if (this.cancelRequested) {
             try { await executor.stop(uuid); } catch { /* ignore */ }
-            finish({ success: false, cancelled: true, error: 'Installation cancelled.' });
+            finish(() => reject(new CancelledError('Installation cancelled.')));
             return;
           }
-          await executor.write(uuid, buildInstallScript());
           timer = setTimeout(() => {
-            if (!settled) {
-              const id = this.uuid;
-              if (id) void executor.stop(id).catch(() => undefined);
-              finish({ success: false, error: 'Installer timed out. Try again or use the terminal fallback.' });
-            }
-          }, 10 * 60 * 1000);
+            const id = this.uuid;
+            if (id) void executor.stop(id).catch(() => undefined);
+            finish(() => reject(new Error('Installer timed out. Check your connection and try again.')));
+          }, INSTALL_TIMEOUT_MS);
         } catch (e) {
-          finish({ success: false, error: e instanceof Error ? e.message : String(e) });
+          finish(() => reject(e instanceof Error ? e : new Error(String(e))));
         }
       })();
     });

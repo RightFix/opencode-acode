@@ -1,26 +1,33 @@
-> **NOTE:** To be able to use OpenCode, use keyboard apps that have Ctrl, Alt and Tab like CodeBoard, Hacker's Keyboard and similar apps.
+> **NOTE:** To be able to use OpenCode, use keyboard apps that have Ctrl, Alt and Tab like CodeBoard, Hacker's Keyboard and similar apps for the terminal TUI. The embedded Web UI works without them.
 
-# OpenCode Alpine Installer for Acode
+# OpenCode for Acode
 
-A plugin to install and manage [OpenCode](https://opencode.ai) on Alpine Linux in Acode mobile editor.
+A plugin to install, launch, and use [OpenCode](https://opencode.ai) inside Acode. It installs OpenCode through npm, then embeds OpenCode's own Web UI in an in-editor page. The terminal TUI remains available as a fallback.
 
 ## Features
 
-- Standalone OpenCode binary installation on Alpine Linux (no Node.js/npm)
-- Installer page with real download progress, phase status, and log
-- Check OpenCode version
-- Update OpenCode to the latest standalone binary
-- Uninstall OpenCode
+- npm-based installation: installs Node.js/npm when needed, then `@opencode/cli`
+- Live install log page with cancel/retry and verification
+- Embedded OpenCode Web UI (local server on `127.0.0.1:4123`)
+- Terminal TUI fallback
+- Check version, update, uninstall, and server stop controls
 
 ## Requirements
 
 - Acode editor (v290+)
-- Acode's built-in terminal (Alpine Linux environment)
-- Internet connection
+- Acode terminal / Executor support
+- Internet connection for installation and AI providers
 
 ## Installation
 
-### Option 1: Download Pre-built Plugin
+### Option 1: Plugin store
+
+1. Open Acode
+2. Go to **Settings > Plugins**
+3. Search for **OpenCode**
+4. Tap **Install**
+
+### Option 2: Local ZIP
 
 1. Download `dist.zip` from the releases or build from source
 2. Open Acode
@@ -28,55 +35,36 @@ A plugin to install and manage [OpenCode](https://opencode.ai) on Alpine Linux i
 4. Click the **+** icon
 5. Select **LOCAL** and choose the downloaded `dist.zip` file
 
-### Option 2: Build from Source
-
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/RightFix/opencode-acode
-   cd opencode-acode
-   ```
-
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-
-3. Build the plugin:
-   ```bash
-   npm run build
-   ```
-
-4. The `dist.zip` file will be created in the project directory
-
-5. Transfer `dist.zip` to your phone and install in Acode
-
 ## Usage
 
-After installation, access the plugin via:
+Access the plugin from the command palette (`Ctrl+Shift+P`) or the side button:
 
-1. **Command Palette** (Ctrl+Shift+P) - Search for "OpenCode"
-
-2. **Commands available:**
-   - `OpenCode: Install` - Installs the standalone OpenCode binary on Alpine Linux with a progress page
-   - `OpenCode: Check Version` - Shows installed OpenCode version
-   - `OpenCode: Update` - Updates OpenCode to the latest standalone binary
-   - `OpenCode: Uninstall` - Removes OpenCode from your device
-   - `OpenCode: Show Menu` - Opens interactive menu with all options
+- `OpenCode: Open Web UI` - start the local server and embed OpenCode's Web UI
+- `OpenCode: Open Terminal TUI` - open OpenCode in the terminal
+- `OpenCode: Install` - install Node.js/npm if needed, then install `@opencode/cli` with npm
+- `OpenCode: Check Version` - show installed OpenCode version
+- `OpenCode: Update` - run `npm install -g @opencode/cli@latest`
+- `OpenCode: Uninstall` - stop the server and remove npm packages
+- `OpenCode: Show Menu` - show all actions
 
 ## Getting Started
 
-1. Install OpenCode using the **"OpenCode: Install"** command
-2. Watch the download progress on the installer page
-3. Verify with **"OpenCode: Check Version"**
-4. Start using OpenCode from the installer's **Open OpenCode** button, the side button, or a terminal
+1. Run **OpenCode: Install** (or accept the first-run prompt)
+2. Watch the install log until verification completes
+3. Tap **Open OpenCode** or use the side button to open the Web UI
+4. Connect a provider in OpenCode and start a session
 
 ## Troubleshooting
 
-- If installation fails, ensure you have an active internet connection
-- If the progress page cannot run in the background, the installer falls back to a visible terminal
-- Download tools (`curl`/`tar`) are installed automatically with `apk` when missing
-- If the side-button icon is missing, reload Acode or reinstall the plugin
-- Check the terminal output for any error messages
+- If installation fails, check your internet connection and read the install log
+- If npm blocks lifecycle scripts, the plugin automatically uses `--allow-scripts=@opencode/cli` on npm 11.16.0+
+- If the Web UI does not load, try **OpenCode: Open Terminal TUI**
+- If the server will not start, use **OpenCode: Show Menu > Stop server**, then reopen
+- If install commands fail manually:
+  ```sh
+  apk add --no-cache nodejs npm curl
+  npm install -g --allow-scripts=@opencode/cli @opencode/cli
+  ```
 
 ## Development
 
@@ -85,25 +73,25 @@ After installation, access the plugin via:
 ```
 opencode-alpine-installer-Acode/
 ├── src/
-│   ├── main.ts            # Plugin lifecycle, commands, side button
-│   ├── installer.ts       # Standalone binary installer (Executor)
-│   ├── installer.sh       # POSIX sh download/extract/verify script
-│   └── ui/
-│       └── installPage.ts # Download progress page
-├── plugin.json        # Plugin configuration
-├── package.json       # NPM dependencies
-├── esbuild.config.mjs # Build configuration
-├── icon.png           # Plugin icon
-├── readme.md          # Documentation
-├── changelog.md       # Version history
-├── LICENSE            # AGPL-3.0 license
-└── dist.zip           # Built plugin (for distribution)
+│   ├── main.ts              # plugin lifecycle, commands, side button
+│   ├── installer.ts         # npm install/update/uninstall orchestration
+│   ├── server.ts            # local OpenCode server lifecycle + auth URL
+│   ├── ui/installPage.ts    # install progress/log page
+│   └── ui/opencodePage.ts   # embedded Web UI page
+├── plugin.json
+├── package.json
+├── esbuild.config.mjs
+├── icon.png
+├── readme.md
+├── changelog.md
+├── LICENSE
+└── dist.zip
 ```
 
 ### Build Commands
 
-- `npm run build` - Build the plugin and create dist.zip
-- `npm run dev` - Development mode with file watching
+- `npm run build` - build the plugin and create `dist.zip`
+- `npm run dev` - development mode with file watching
 
 ## License
 

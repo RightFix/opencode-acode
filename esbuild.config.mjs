@@ -19,7 +19,6 @@ const buildOptions = {
   loader: {
     '.json': 'json',
     '.ts': 'ts',
-    '.sh': 'text',
   },
   define: {
     'process.env.NODE_ENV': isServe ? '"development"' : '"production"',

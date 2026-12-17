@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Replace standalone binary downloader with npm-based installation.
+- Install Node.js/npm/curl when missing, then `@opencode/cli` using the correct command for the detected npm version.
+- Installer page now streams npm logs with an indeterminate progress state; success is only reported after `opencode --version` succeeds.
+- Add embedded OpenCode Web UI backed by a local server on `127.0.0.1:4123`, with per-launch password and auth-token URL.
+- Add `OpenCode: Open Web UI`, `OpenCode: Open Terminal TUI`, and `Stop server` actions.
+- Uninstall removes both `opencode-ai` and `@opencode/cli` npm packages.
+
 ## 2.0.3
 
 - Replace npm installation with the standalone Linux musl OpenCode binary.

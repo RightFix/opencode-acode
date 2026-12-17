@@ -1,6 +1,8 @@
 import plugin from '../plugin.json';
-import { BinaryInstaller, buildInstallScript, buildUninstallScript, getExecutor } from './installer';
-import { InstallPageUI, type InstallMode, type PageLike, type ActionStackLike } from './ui/installPage';
+import { NpmInstaller, getExecutor, selectInstallCommand, type InstallMode } from './installer';
+import { InstallPageUI, type PageLike, type ActionStackLike } from './ui/installPage';
+import { OpenCodePageUI } from './ui/opencodePage';
+import { OpenCodeServer } from './server';
 
 interface AcodeAlert {
   (title: string, message: string): void;
@@ -77,7 +79,6 @@ interface Toast {
 }
 
 let toast: Toast | undefined;
-
 let acode: AcodeModule;
 let editorManager: EditorManager;
 let alert: AcodeAlert;
@@ -90,8 +91,10 @@ class OpenCodeAlpinePlugin {
   private autoInstalled = false;
   private commandApi: CommandApi | null = null;
   private registeredCommands: AcodeCommand[] = [];
-  private installer = new BinaryInstaller();
+  private installer = new NpmInstaller();
+  private server = new OpenCodeServer();
   private installPage: InstallPageUI | null = null;
+  private webPage: OpenCodePageUI | null = null;
   private providedPage: PageLike | null = null;
   private installMode: InstallMode = 'install';
   private installing = false;
@@ -101,7 +104,7 @@ class OpenCodeAlpinePlugin {
     acode = win.acode as AcodeModule;
     editorManager = win.editorManager as EditorManager;
     this.providedPage = page;
-    
+
     alert = acode.require('alert') as AcodeAlert;
     confirm = acode.require('confirm') as AcodeConfirm;
     select = acode.require('select') as AcodeSelect;
@@ -114,26 +117,63 @@ class OpenCodeAlpinePlugin {
 
     this.registerCommands();
     this.installPage = this.createInstallPage();
+    this.webPage = this.createWebPage();
     this.setupSideButton();
 
-    if (firstInit) {
-      this.autoInstall();
-    }
+    if (firstInit) void this.autoInstall();
   }
 
   private getDirectory(filePath: string): string | null {
     const parts = filePath.split('/');
     parts.pop();
-    let newPath = parts.join('/') || '/';
+    const newPath = parts.join('/') || '/';
     if (newPath.includes('files/alpine/home')) {
-      const paths = newPath.split('files/alpine/home')
-      newPath = paths[1] || ''
+      const paths = newPath.split('files/alpine/home');
+      return paths[1] || '';
     }
-    else {
-      const paths = newPath.split('storage/emulated/0')
-      newPath = `../sdcard${paths[1]}`
+    const paths = newPath.split('storage/emulated/0');
+    return `../sdcard${paths[1] || ''}`;
+  }
+
+  private getProjectDir(): string | null {
+    const file = editorManager.activeFile as { path?: string; uri?: string; location?: string } | null;
+    const filePath = file?.path ?? file?.uri ?? file?.location ?? '';
+    if (!filePath) return null;
+    return this.getDirectory(filePath);
+  }
+
+  private createPage(title: string, fallbackId: string): PageLike | null {
+    try {
+      const factory = acode.require('page') as ((name: string) => PageLike) | undefined;
+      if (typeof factory === 'function') {
+        const page = factory(title);
+        try { document.body.appendChild(page as unknown as Node); } catch { /* already connected */ }
+        return page;
+      }
+    } catch { /* page unavailable */ }
+    try {
+      const root = document.createElement('div');
+      root.dataset.opencodePage = fallbackId;
+      root.style.cssText = 'position:fixed;inset:0;z-index:99998;display:none;background:var(--background-color,#1a1d21);flex-direction:column;';
+      document.body.appendChild(root);
+      return {
+        body: root,
+        show: () => { root.style.display = 'flex'; },
+        hide: () => { root.style.display = 'none'; },
+        setTitle: () => undefined,
+      };
+    } catch {
+      return null;
     }
-    return newPath
+  }
+
+  private getActionStack(): ActionStackLike | null {
+    try {
+      const stack = acode.require('actionStack') as ActionStackLike | undefined;
+      return stack && typeof stack.push === 'function' ? stack : null;
+    } catch {
+      return null;
+    }
   }
 
   private setupSideButton(): void {
@@ -145,57 +185,26 @@ class OpenCodeAlpinePlugin {
       textColor?: string;
     }) => { show: () => void; hide: () => void };
 
-    // Register the side-button icon so it renders on all Acode builds
     try {
-      const iconName = 'opencode-icon';
       if (typeof acode.addIcon === 'function') {
-        acode.addIcon(iconName, 'https://opencode.ai/favicon.svg');
+        acode.addIcon('opencode-icon', 'https://opencode.ai/favicon.svg');
       }
     } catch { /* icon registration is optional */ }
-
-    const runOpenCode = async () => {
-      const version = await this.installer.getInstalledVersion().catch(() => null);
-      if (!version && getExecutor()) {
-        let confirmed = false;
-        try {
-          confirmed = await confirm('OpenCode is not installed', 'Install the standalone OpenCode binary now?');
-        } catch { /* cancelled */ }
-        if (confirmed) void this.showInstaller('install');
-        return;
-      }
-      await this.launchOpenCode();
-    };
 
     this.sideBtn = SideButton({
       text: 'OpenCode',
       icon: 'opencode-icon',
-      onclick: runOpenCode,
+      onclick: () => this.openWebUI(),
       backgroundColor: '#4CAF50',
       textColor: '#fff',
     });
-
     this.sideBtn.show();
   }
 
   private createInstallPage(): InstallPageUI | null {
-    let page: PageLike | null = this.providedPage;
-    if (!page) {
-      try {
-        const factory = acode.require('page') as ((title: string) => PageLike) | undefined;
-        if (typeof factory === 'function') {
-          page = factory('Install OpenCode');
-          try { document.body.appendChild(page as unknown as Node); } catch { /* page may already be connected */ }
-        }
-      } catch { /* page API unavailable */ }
-    }
+    const page = this.providedPage ?? this.createPage('Install OpenCode', 'installer');
     if (!page) return null;
-
-    let actionStack: ActionStackLike | null = null;
-    try {
-      actionStack = acode.require('actionStack') as ActionStackLike;
-    } catch { /* back handling is optional */ }
-
-    return new InstallPageUI(page, actionStack, {
+    return new InstallPageUI(page, this.getActionStack(), {
       onCancel: () => this.installer.cancel(),
       onBack: async () => {
         if (!this.installer.isRunning()) {
@@ -204,7 +213,7 @@ class OpenCodeAlpinePlugin {
         }
         let confirmed = false;
         try {
-          confirmed = await confirm('Cancel installation?', 'The download will stop and no changes will be installed.');
+          confirmed = await confirm('Cancel installation?', 'The operation will stop. No completion is reported unless npm succeeds.');
         } catch { /* cancelled */ }
         if (confirmed) {
           await this.installer.cancel();
@@ -214,81 +223,42 @@ class OpenCodeAlpinePlugin {
       onClose: () => this.installPage?.hide(),
       onLaunch: async () => {
         this.installPage?.hide();
-        await this.launchOpenCode();
+        await this.openWebUI();
       },
       onRetry: () => this.runInstaller(this.installMode),
     });
   }
 
-  private async launchOpenCode(): Promise<void> {
-    const file = editorManager.activeFile as { path?: string; uri?: string; location?: string } | null;
-    const filePath = file?.path ?? file?.uri ?? file?.location ?? '';
-
-    if (!filePath && editorManager.editor) {
-      const editorView = editorManager.editor as { state?: { doc?: { toString?: () => string } } };
-      if (editorView.state?.doc?.toString) {
-        alert('OpenCode', 'Editor active but no file path.');
-        const term = await terminal.create({ name: 'OpenCode' });
-        await terminal.write(term.id, 'export PATH="$HOME/.opencode/bin:$PATH"\r\n');
-        await terminal.write(term.id, "opencode\r\n");
-        return;
-      }
-    }
-
-    if (!filePath) {
-      alert('OpenCode', 'No file open.');
-      return;
-    }
-
-    const dir = this.getDirectory(filePath);
-    if (!dir) {
-      alert('OpenCode', 'Could not determine a directory for this file.');
-      return;
-    }
-
-    try {
-      const term = await terminal.create({ name: 'OpenCode' });
-      await terminal.write(term.id, 'export PATH="$HOME/.opencode/bin:$PATH"\r\n');
-      // Quote path so spaces/special characters do not break cd
-      await terminal.write(term.id, `cd "${dir}"\r\n`);
-      await terminal.write(term.id, "opencode\r\n");
-    } catch (e) {
-      alert('Error', String(e));
-    }
+  private createWebPage(): OpenCodePageUI | null {
+    const page = this.createPage('OpenCode', 'web');
+    if (!page) return null;
+    return new OpenCodePageUI(page, this.getActionStack(), {
+      onRestart: () => this.restartServer(),
+      onStop: () => this.stopServer(),
+      onTerminal: () => this.openTerminal(),
+      onBack: () => this.webPage?.hide(),
+    });
   }
 
-  /** Resolve the command API once and reuse it for both registration and removal. */
   private getCommands(): CommandApi | null {
     if (this.commandApi) return this.commandApi;
-
     try {
       const cmds = acode.require('commands') as CommandsModule | null | undefined;
       if (cmds && typeof cmds.addCommand === 'function' && typeof cmds.removeCommand === 'function') {
-        this.commandApi = {
-          add: (cmd) => cmds.addCommand!(cmd),
-          remove: (name) => cmds.removeCommand!(name),
-        };
+        this.commandApi = { add: (cmd) => cmds.addCommand!(cmd), remove: (name) => cmds.removeCommand!(name) };
         return this.commandApi;
       }
       if (cmds?.registry && typeof cmds.registry.add === 'function') {
-        this.commandApi = {
-          add: (cmd) => cmds.registry!.add(cmd),
-          remove: (name) => cmds.registry!.remove(name),
-        };
+        this.commandApi = { add: (cmd) => cmds.registry!.add(cmd), remove: (name) => cmds.registry!.remove(name) };
         return this.commandApi;
       }
-    } catch { /* module missing on legacy builds, fall through */ }
-
+    } catch { /* legacy fallback */ }
     try {
       if (typeof acode.addCommand === 'function' && typeof acode.removeCommand === 'function') {
-        this.commandApi = {
-          add: (cmd) => acode.addCommand!(cmd),
-          remove: (name) => acode.removeCommand!(name),
-        };
+        this.commandApi = { add: (cmd) => acode.addCommand!(cmd), remove: (name) => acode.removeCommand!(name) };
         return this.commandApi;
       }
     } catch { /* fall through */ }
-
     const editorCommands = editorManager?.editor?.commands;
     if (editorCommands && typeof editorCommands.addCommand === 'function') {
       this.commandApi = {
@@ -297,33 +267,34 @@ class OpenCodeAlpinePlugin {
       };
       return this.commandApi;
     }
-
     return null;
   }
 
   registerCommands(): void {
     const commands = this.getCommands();
     if (!commands) return;
-
     this.registeredCommands = [
+      { name: 'opencode-open', description: 'OpenCode: Open Web UI', exec: () => this.openWebUI() },
+      { name: 'opencode-terminal', description: 'OpenCode: Open Terminal TUI', exec: () => this.openTerminal() },
       { name: 'opencode-install', description: 'OpenCode: Install', exec: () => this.installOpenCode() },
       { name: 'opencode-version', description: 'OpenCode: Check Version', exec: () => this.checkVersion() },
       { name: 'opencode-update', description: 'OpenCode: Update', exec: () => this.updateOpenCode() },
       { name: 'opencode-uninstall', description: 'OpenCode: Uninstall', exec: () => this.uninstallOpenCode() },
       { name: 'opencode-menu', description: 'OpenCode: Show Menu', exec: () => this.showMenu() },
     ];
-
     try {
-      this.registeredCommands.forEach(cmd => commands.add(cmd));
-    } catch (e) { console.error('OpenCode: command registration failed', e); }
+      this.registeredCommands.forEach((cmd) => commands.add(cmd));
+    } catch (e) {
+      console.error('OpenCode: command registration failed', e);
+    }
   }
 
-  /** Auto-install on first plugin download (ask user first). */
   private async autoInstall(): Promise<void> {
     if (this.autoInstalled) return;
     this.autoInstalled = true;
     try {
-      const confirmed = await confirm('Welcome!', 'OpenCode is not installed. Install the standalone binary now?');
+      if (await this.installer.getInstalledVersion().catch(() => null)) return;
+      const confirmed = await confirm('Welcome!', 'OpenCode is not installed. Install it now with npm?');
       if (!confirmed) {
         toast?.('OpenCode install skipped. Use OpenCode: Install anytime.');
         return;
@@ -335,25 +306,32 @@ class OpenCodeAlpinePlugin {
   }
 
   async showMenu(): Promise<void> {
-    const options = ['Install OpenCode', 'Check version', 'Update', 'Uninstall'];
+    const options = [
+      'Open Web UI', 'Open Terminal TUI', 'Check version', 'Install', 'Update', 'Uninstall', 'Stop server',
+    ];
     try {
       const action = await select('OpenCode Menu', options);
       if (!action) return;
       switch (action) {
-        case 'Install OpenCode': await this.installOpenCode(); break;
+        case 'Open Web UI': await this.openWebUI(); break;
+        case 'Open Terminal TUI': await this.openTerminal(); break;
         case 'Check version': await this.checkVersion(); break;
+        case 'Install': await this.installOpenCode(); break;
         case 'Update': await this.updateOpenCode(); break;
         case 'Uninstall': await this.uninstallOpenCode(); break;
+        case 'Stop server': await this.stopServer(); break;
       }
-    } catch (e) { }
+    } catch { /* cancelled */ }
   }
 
   async installOpenCode(): Promise<void> {
     try {
-      const confirmed = await confirm('Install OpenCode?', 'This will download the standalone OpenCode binary (~130 MB). Requires internet connection.');
+      const confirmed = await confirm('Install OpenCode?', 'This installs Node.js/npm if needed, then installs @opencode/cli with npm. Requires internet.');
       if (!confirmed) return;
       await this.showInstaller('install');
-    } catch (error) { toast?.('Error: ' + String(error)); }
+    } catch (error) {
+      toast?.('Error: ' + String(error));
+    }
   }
 
   async checkVersion(): Promise<void> {
@@ -364,29 +342,36 @@ class OpenCodeAlpinePlugin {
         return;
       }
       if (getExecutor()) {
-        const confirmed = await confirm('OpenCode is not installed', 'Install the standalone OpenCode binary now?');
+        const confirmed = await confirm('OpenCode is not installed', 'Install it now with npm?');
         if (confirmed) await this.showInstaller('install');
         return;
       }
       const term = await terminal.create({ name: 'Check Version' });
-      await terminal.write(term.id, 'export PATH="$HOME/.opencode/bin:$PATH"\r\n');
-      await terminal.write(term.id, "opencode --version\r\n");
-    } catch (error) { toast?.('Error: ' + String(error)); }
+      await terminal.write(term.id, 'opencode --version\r\n');
+    } catch (error) {
+      toast?.('Error: ' + String(error));
+    }
   }
 
   async updateOpenCode(): Promise<void> {
     try {
-      const confirmed = await confirm('Update OpenCode?', 'This will download the latest standalone OpenCode binary (~130 MB).');
+      const confirmed = await confirm('Update OpenCode?', 'This runs npm install -g @opencode/cli@latest.');
       if (!confirmed) return;
       await this.showInstaller('update');
-    } catch (error) { toast?.('Error: ' + String(error)); }
+    } catch (error) {
+      toast?.('Error: ' + String(error));
+    }
   }
 
   async uninstallOpenCode(): Promise<void> {
     let confirmed: boolean;
-    try { confirmed = await confirm('Uninstall OpenCode?', 'This will remove the standalone OpenCode binary from your device.'); }
-    catch (e) { return; }
+    try {
+      confirmed = await confirm('Uninstall OpenCode?', 'This removes OpenCode npm packages and stops the local server.');
+    } catch {
+      return;
+    }
     if (!confirmed) return;
+    await this.stopServer();
     await this.showInstaller('uninstall');
   }
 
@@ -397,16 +382,14 @@ class OpenCodeAlpinePlugin {
       toast?.('OpenCode operation already in progress.');
       return;
     }
-    const ui = this.installPage;
     if (mode === 'uninstall') {
       await this.runUninstall();
       return;
     }
     if (!getExecutor()) {
-      ui?.open(mode);
-      ui?.setPhase('preparing', 'Background executor unavailable — opening terminal fallback…');
+      this.installPage?.open(mode);
+      this.installPage?.setPhase('preparing', 'Background executor unavailable — opening terminal fallback…');
       await this.installViaTerminal();
-      ui?.hide();
       return;
     }
     await this.runInstaller(mode);
@@ -420,14 +403,13 @@ class OpenCodeAlpinePlugin {
     this.installMode = mode;
     const ui = this.installPage;
     ui?.open(mode);
-    ui?.setRunning(true);
-    ui?.setPhase('preparing', 'Checking the latest OpenCode release…');
+    ui?.setIndeterminate(true, 'Starting…');
     this.installing = true;
     try {
       const result = await this.installer.install({
         onProgress: (update) => {
-          ui?.setPhase(update.phase, update.version ? `Version ${update.version}` : undefined);
-          if (update.phase === 'downloading') ui?.setProgress(update.downloaded, update.total);
+          ui?.setPhase(update.phase, update.message);
+          ui?.setIndeterminate(true, update.message ?? 'Working…');
         },
         onLog: (line) => ui?.appendLog(line),
       });
@@ -447,19 +429,14 @@ class OpenCodeAlpinePlugin {
   }
 
   private async runUninstall(): Promise<void> {
-    if (this.installing) {
-      this.installPage?.present();
-      return;
-    }
     const ui = this.installPage;
     ui?.open('uninstall');
-    ui?.setRunning(true);
-    ui?.setPhase('uninstalling', 'Removing OpenCode…');
+    ui?.setIndeterminate(true, 'Removing OpenCode…');
     this.installing = true;
     try {
       if (!getExecutor()) {
         await this.uninstallViaTerminal();
-        ui?.hide();
+        ui?.complete('OpenCode uninstalled', undefined, false);
         return;
       }
       const ok = await this.installer.uninstall((line) => ui?.appendLog(line));
@@ -478,12 +455,12 @@ class OpenCodeAlpinePlugin {
   private async installViaTerminal(): Promise<void> {
     try {
       const term = await terminal.create({ name: 'Install OpenCode' });
-      const script = buildInstallScript().replace(/\n/g, '\r\n');
+      await terminal.write(term.id, 'apk add --no-cache nodejs npm curl\r\n');
       await terminal.write(
         term.id,
-        `cat > /tmp/opencode-acode-install.sh <<'OPENCODE_INSTALL_EOF'\r\n${script}OPENCODE_INSTALL_EOF\r\n`,
+        'npm install -g --loglevel verbose --allow-scripts=@opencode/cli @opencode/cli || npm install -g --loglevel verbose @opencode/cli\r\n',
       );
-      await terminal.write(term.id, 'sh /tmp/opencode-acode-install.sh\r\n');
+      await terminal.write(term.id, 'opencode --version\r\n');
       toast?.('Installing OpenCode in terminal…');
     } catch (error) {
       toast?.('Error: ' + String(error));
@@ -493,34 +470,88 @@ class OpenCodeAlpinePlugin {
   private async uninstallViaTerminal(): Promise<void> {
     try {
       const term = await terminal.create({ name: 'Uninstall OpenCode' });
-      const script = buildUninstallScript().replace(/\n/g, '\r\n');
-      await terminal.write(
-        term.id,
-        `cat > /tmp/opencode-acode-uninstall.sh <<'OPENCODE_UNINSTALL_EOF'\r\n${script}OPENCODE_UNINSTALL_EOF\r\n`,
-      );
-      await terminal.write(term.id, 'sh /tmp/opencode-acode-uninstall.sh\r\n');
+      await terminal.write(term.id, 'npm uninstall -g opencode-ai @opencode/cli\r\n');
       toast?.('Uninstalling OpenCode in terminal…');
     } catch (error) {
       toast?.('Uninstall failed: ' + String(error));
     }
   }
 
-  async destroy(): Promise<void> {
-    if (this.installer.isRunning()) {
-      void this.installer.cancel();
+  private async openWebUI(): Promise<void> {
+    const version = await this.installer.getInstalledVersion().catch(() => null);
+    if (!version) {
+      if (getExecutor()) {
+        const confirmed = await confirm('OpenCode is not installed', 'Install it now with npm?');
+        if (confirmed) await this.showInstaller('install');
+      } else {
+        alert('OpenCode', 'OpenCode is not installed. Use OpenCode: Install first.');
+      }
+      return;
     }
+
+    const cwd = this.getProjectDir();
+    try {
+      if (!this.server.isRunning()) {
+        this.webPage?.show();
+        this.webPage?.setStatus('Starting OpenCode…');
+        this.webPage?.setDetail(cwd ?? 'home directory');
+        await this.server.start(cwd);
+      }
+      this.webPage?.open(this.server.getUrl(), cwd ?? 'home directory');
+      this.webPage?.setRunning(true);
+      this.webPage?.setStatus('OpenCode');
+    } catch (e) {
+      this.webPage?.show();
+      this.webPage?.setStatus('Failed to start');
+      this.webPage?.setDetail(e instanceof Error ? e.message : String(e));
+      toast?.('OpenCode server failed to start.');
+    }
+  }
+
+  private async restartServer(): Promise<void> {
+    await this.server.stop();
+    await this.openWebUI();
+  }
+
+  private async stopServer(): Promise<void> {
+    await this.server.stop();
+    this.webPage?.setRunning(false);
+    this.webPage?.setStatus('Stopped');
+    this.webPage?.setDetail('Server stopped. Reopen OpenCode to start again.');
+    toast?.('OpenCode server stopped.');
+  }
+
+  private async openTerminal(): Promise<void> {
+    const version = await this.installer.getInstalledVersion().catch(() => null);
+    if (!version) {
+      alert('OpenCode', 'OpenCode is not installed. Use OpenCode: Install first.');
+      return;
+    }
+    const term = await terminal.create({ name: 'OpenCode' });
+    await terminal.write(term.id, 'export PATH="$(npm root -g)/../bin:$PATH"\r\n');
+    const cwd = this.getProjectDir();
+    if (cwd) await terminal.write(term.id, `cd "${cwd}"\r\n`);
+    await terminal.write(term.id, 'opencode\r\n');
+  }
+
+  async destroy(): Promise<void> {
+    if (this.installer.isRunning()) void this.installer.cancel();
+    await this.server.stop();
     this.installPage?.destroy();
     this.installPage = null;
+    this.webPage?.destroy();
+    this.webPage = null;
     if (this.sideBtn) {
       this.sideBtn.hide();
       this.sideBtn = null;
     }
-
     const commands = this.commandApi;
     if (commands) {
       try {
-        this.registeredCommands.forEach(cmd => commands.remove(cmd.name));
-      } catch (e) { console.error('OpenCode: command removal failed', e); }
+        this.registeredCommands.forEach((cmd) => commands.remove(cmd.name));
+      } catch (e) {
+        console.error('OpenCode: command removal failed', e);
+      }
     }
     this.registeredCommands = [];
     this.commandApi = null;
@@ -530,10 +561,15 @@ class OpenCodeAlpinePlugin {
 const win = window as Window & { acode?: AcodeModule };
 if (win.acode) {
   const opencodePlugin = new OpenCodeAlpinePlugin();
-  win.acode.setPluginInit(plugin.id, async (_baseUrl: string, $page: unknown, { cacheFileUrl, cacheFile, firstInit }: { cacheFileUrl: string; cacheFile: unknown; firstInit: boolean }) => {
-    await opencodePlugin.init(firstInit, $page as PageLike | null);
+  win.acode.setPluginInit(
+    plugin.id,
+    async (_baseUrl: string, $page: unknown, { firstInit }: { cacheFileUrl: string; cacheFile: unknown; firstInit: boolean }) => {
+      await opencodePlugin.init(firstInit, $page as PageLike | null);
+    },
+  );
+  win.acode.setPluginUnmount(plugin.id, () => {
+    void opencodePlugin.destroy();
   });
-  win.acode.setPluginUnmount(plugin.id, () => opencodePlugin.destroy());
 }
 
-export {};
+export { selectInstallCommand };
