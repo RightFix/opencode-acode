@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 2.1.0
 
 - Replace standalone binary downloader with npm-based installation.
 - Install Node.js/npm/curl when missing, then `@opencode/cli` using the correct command for the detected npm version.
