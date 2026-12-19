@@ -6,6 +6,7 @@
 - Use plain `opencode` commands (no PATH guessing, no OS-specific paths) so the installer-managed command works as Acode resolves it.
 - Clear errors for missing curl/bash, installer failure, and post-install verification failure.
 - Diagnostics report `command -v`, `HOME`, and `PATH` only.
+- Remove leftover terminal environment export lines from terminal-launched commands.
 
 ## 2.1.1
 

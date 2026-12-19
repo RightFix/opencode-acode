@@ -78,7 +78,7 @@ function cleanLines(output: unknown): string[] {
     .filter(Boolean);
 }
 
-export class NpmInstaller {
+export class OpenCodeInstaller {
   private uuid: string | null = null;
   private cancelRequested = false;
 

@@ -1,5 +1,5 @@
 import plugin from '../plugin.json';
-import { NpmInstaller, getExecutor, type InstallMode, INSTALL_COMMAND, DIAGNOSE_COMMAND, UNINSTALL_COMMAND, buildRunCommand } from './installer';
+import { OpenCodeInstaller, getExecutor, type InstallMode, INSTALL_COMMAND, DIAGNOSE_COMMAND, UNINSTALL_COMMAND, buildRunCommand } from './installer';
 import { InstallPageUI, type PageLike, type ActionStackLike } from './ui/installPage';
 import { OpenCodePageUI } from './ui/opencodePage';
 import { OpenCodeServer } from './server';
@@ -92,7 +92,7 @@ class OpenCodeAlpinePlugin {
   private autoInstalled = false;
   private commandApi: CommandApi | null = null;
   private registeredCommands: AcodeCommand[] = [];
-  private installer = new NpmInstaller();
+  private installer = new OpenCodeInstaller();
   private server = new OpenCodeServer();
   private installPage: InstallPageUI | null = null;
   private webPage: OpenCodePageUI | null = null;
