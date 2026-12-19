@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.2.1
+
+- Bump version for the terminal-cleanup fix commit.
+- Remove leftover terminal environment export lines from terminal-launched commands.
+
 ## 2.2.0
 
 - Replace npm-based installation with the official OpenCode installer (`curl -fsSL https://opencode.ai/install | bash`).
