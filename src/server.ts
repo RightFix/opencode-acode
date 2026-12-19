@@ -1,4 +1,4 @@
-import { PATH_EXPORT_COMMAND, buildRunCommand } from './runtime';
+import { buildRunCommand } from './installer';
 
 export const OPENCODE_PORT = 4123;
 export const OPENCODE_HOST = '127.0.0.1';
@@ -59,7 +59,7 @@ export function buildServerCommand(password: string, cwd: string | null): string
   // Set both names: current docs use OPENCODE_PASSWORD, older V2 builds use
   // OPENCODE_SERVER_PASSWORD. Values are hex, so they are shell-safe.
   const env = `export OPENCODE_PASSWORD=${password}\nexport OPENCODE_SERVER_PASSWORD=${password}\n`;
-  return `${cd}${env}${buildRunCommand('opencode', `serve --port ${OPENCODE_PORT} --hostname ${OPENCODE_HOST}`)}`;
+  return `${cd}${env}${buildRunCommand(`serve --port ${OPENCODE_PORT} --hostname ${OPENCODE_HOST}`)}`;
 }
 
 export class OpenCodeServer {
@@ -106,37 +106,18 @@ export class OpenCodeServer {
     }, true);
     this.uuid = uuid;
     try {
-      await this.waitForReady(password);
+      await this.waitForReady();
     } catch (e) {
       await this.stop();
       throw e;
     }
   }
 
-  private async waitForReady(password: string): Promise<void> {
-    const startedAt = Date.now();
-    const timeout = 30000;
-    while (Date.now() - startedAt < timeout) {
-      if (await this.health(password)) return;
-      await new Promise((resolve) => setTimeout(resolve, 1000));
-    }
-    const tail = this.getLog().split('\n').slice(-10).join('\n');
-    throw new Error(`OpenCode server did not start within 30s.${tail ? `\n${tail}` : ''}`);
-  }
-
-  private async health(password: string): Promise<boolean> {
-    const executor = getExecutor();
-    if (!executor) return false;
-    try {
-      const auth = `Buffer.from("opencode:${password}").toString("base64")`;
-      const script = [
-        PATH_EXPORT_COMMAND,
-        `node -e 'const h=require("http");const a=${auth};h.get({host:"${OPENCODE_HOST}",port:${OPENCODE_PORT},path:"/global/health",headers:{Authorization:"Basic "+a}},r=>process.exit(r.statusCode<400?0:1)).on("error",()=>process.exit(1))'`,
-      ].join('\n');
-      await executor.execute(script, true);
-      return true;
-    } catch {
-      return false;
+  private async waitForReady(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (!(await this.isAlive())) {
+      const tail = this.getLog().split('\n').slice(-10).join('\n');
+      throw new Error(`OpenCode server exited during startup.${tail ? `\n${tail}` : ''}`);
     }
   }
 

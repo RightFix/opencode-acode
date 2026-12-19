@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0
+
+- Replace npm-based installation with the official OpenCode installer (`curl -fsSL https://opencode.ai/install | bash`).
+- Use plain `opencode` commands (no PATH guessing, no OS-specific paths) so the installer-managed command works as Acode resolves it.
+- Clear errors for missing curl/bash, installer failure, and post-install verification failure.
+- Diagnostics report `command -v`, `HOME`, and `PATH` only.
+
 ## 2.1.1
 
 - Fix install verification and launch when Node/npm are installed but not discoverable on PATH.

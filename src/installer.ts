@@ -1,7 +1,3 @@
-import { PATH_EXPORT_COMMAND, RUNTIME_CHECK_COMMAND, buildDiagnosticsCommand, buildVersionCommand } from './runtime';
-
-export { PATH_EXPORT_COMMAND, RUNTIME_CHECK_COMMAND, buildDiagnosticsCommand, buildVersionCommand } from './runtime';
-
 export type InstallMode = 'install' | 'update' | 'uninstall';
 
 export type InstallPhase =
@@ -45,9 +41,26 @@ interface ExecutorLike {
 
 class CancelledError extends Error {}
 
-const NPM_ALLOW_SCRIPTS_MIN_VERSION = '11.16.0';
-export const INSTALL_DEPS_COMMAND = 'apk add --no-cache nodejs npm';
-const CHECK_COMMAND = buildVersionCommand('opencode');
+export const AGENT = 'opencode';
+export const INSTALL_COMMAND = 'curl -fsSL https://opencode.ai/install | bash';
+export const CHECK_COMMAND = `${AGENT} --version 2>&1 | head -n 1`;
+export const DIAGNOSE_COMMAND = [
+  `echo "curl: $(command -v curl 2>/dev/null || echo not-found)"`,
+  `echo "bash: $(command -v bash 2>/dev/null || echo not-found)"`,
+  `echo "opencode: $(command -v opencode 2>/dev/null || echo not-found)"`,
+  'echo "HOME: $HOME"',
+  'echo "PATH: $PATH"',
+  `${AGENT} --version 2>&1 | head -n 3`,
+].join('\n');
+export const UNINSTALL_COMMAND =
+  'BIN="$(command -v opencode 2>/dev/null || true)"; ' +
+  'if [ -z "$BIN" ]; then echo "opencode not found on PATH"; exit 1; fi; ' +
+  'rm -f "$BIN" && echo "Removed $BIN"';
+
+export function buildRunCommand(args: string): string {
+  return args ? `${AGENT} ${args}` : AGENT;
+}
+
 const INSTALL_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function getExecutor(): ExecutorLike | null {
@@ -58,33 +71,11 @@ export function getExecutor(): ExecutorLike | null {
   return null;
 }
 
-export function compareVersions(a: string, b: string): number {
-  const pa = String(a).replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = String(b).replace(/^v/, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const len = Math.max(pa.length, pb.length);
-  for (let i = 0; i < len; i++) {
-    const d = (pa[i] ?? 0) - (pb[i] ?? 0);
-    if (d !== 0) return d > 0 ? 1 : -1;
-  }
-  return 0;
-}
-
-export function selectInstallCommand(npmVersion: string | null): string {
-  const supportsAllowScripts = !!npmVersion && compareVersions(npmVersion, NPM_ALLOW_SCRIPTS_MIN_VERSION) >= 0;
-  return supportsAllowScripts
-    ? 'npm install -g --loglevel verbose --allow-scripts=@opencode/cli @opencode/cli'
-    : 'npm install -g --loglevel verbose @opencode/cli';
-}
-
 function cleanLines(output: unknown): string[] {
   return String(output ?? '')
     .split(/\r?\n/)
     .map((line) => line.trim())
     .filter(Boolean);
-}
-
-function lastLine(output: unknown, fallback: string): string {
-  return cleanLines(output).pop() || fallback;
 }
 
 export class NpmInstaller {
@@ -99,8 +90,7 @@ export class NpmInstaller {
     const executor = getExecutor();
     if (!executor) return null;
     try {
-      const out = await executor.execute(CHECK_COMMAND, true);
-      return cleanLines(out).pop() || null;
+      return cleanLines(await executor.execute(CHECK_COMMAND, true)).pop() || null;
     } catch {
       return null;
     }
@@ -110,7 +100,7 @@ export class NpmInstaller {
     const executor = getExecutor();
     if (!executor) return 'Executor unavailable';
     try {
-      return String(await executor.execute(buildDiagnosticsCommand('opencode'), true) ?? '');
+      return String(await executor.execute(DIAGNOSE_COMMAND, true) ?? '');
     } catch (e) {
       return e instanceof Error ? e.message : String(e);
     }
@@ -129,8 +119,7 @@ export class NpmInstaller {
     const executor = getExecutor();
     if (!executor) return false;
     try {
-      const out = await executor.execute('npm uninstall -g opencode-ai @opencode/cli', true);
-      cleanLines(out).forEach((line) => onLog?.(line));
+      cleanLines(await executor.execute(UNINSTALL_COMMAND, true)).forEach((line) => onLog?.(line));
       return true;
     } catch (e) {
       onLog?.(e instanceof Error ? e.message : String(e));
@@ -153,35 +142,35 @@ export class NpmInstaller {
     };
 
     try {
-      progress('preparing', 'Checking Node.js and npm…');
-      let npmVersion = '';
+      progress('preparing', 'Checking curl…');
+      let curl = '';
       try {
-        npmVersion = lastLine(await executor.execute(RUNTIME_CHECK_COMMAND, true), '');
-      } catch {
-        npmVersion = '';
-      }
-      if (!npmVersion) {
-        await this.stream(executor, INSTALL_DEPS_COMMAND, 'installing-deps', handlers);
-        progress('preparing', 'Re-checking Node.js and npm…');
-        try {
-          npmVersion = lastLine(await executor.execute(RUNTIME_CHECK_COMMAND, true), '');
-        } catch {
-          npmVersion = '';
-        }
-        if (!npmVersion) {
-          const diagnostics = await this.getDiagnostics();
-          throw new Error(`Node.js and npm could not be verified after installing dependencies.\n${diagnostics}`);
-        }
+        curl = cleanLines(await executor.execute('command -v curl 2>/dev/null', true)).pop() || '';
+      } catch { curl = ''; }
+      if (!curl) {
+        throw new Error('curl is not available in Acode’s shell. Install curl or use a shell that provides it.');
       }
 
-      const command = selectInstallCommand(npmVersion);
-      await this.stream(executor, command, 'installing-opencode', handlers);
+      let shell = '';
+      try {
+        shell = cleanLines(await executor.execute('command -v bash 2>/dev/null', true)).pop() || '';
+      } catch { shell = ''; }
+      if (!shell) {
+        throw new Error('bash is required by the official OpenCode installer but is not available in Acode’s shell.');
+      }
+
+      progress('installing-opencode', 'Downloading and installing OpenCode…');
+      await this.stream(executor, INSTALL_COMMAND, 'installing-opencode', handlers);
 
       progress('verifying', 'Checking the installed CLI…');
       const version = await this.getInstalledVersion();
       if (!version) {
         const diagnostics = await this.getDiagnostics();
-        throw new Error(`OpenCode installed but \`opencode --version\` could not be verified.\n${diagnostics}`);
+        throw new Error(
+          '`opencode --version` could not be verified after installation.\n' +
+          'Open a fresh terminal so the installer’s PATH changes take effect.\n' +
+          diagnostics,
+        );
       }
       return { success: true, version };
     } catch (e) {
@@ -230,7 +219,8 @@ export class NpmInstaller {
           } else if (code === '0') {
             finish(resolve);
           } else {
-            finish(() => reject(new Error(recent[recent.length - 1] || `Command failed (${code || 'unknown'}): ${command}`)));
+            const tail = recent.slice(-5).join('\n') || 'No output.';
+            finish(() => reject(new Error(`Installer failed (exit ${code || 'unknown'}).\n${tail}`)));
           }
           return;
         }

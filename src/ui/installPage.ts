@@ -24,8 +24,8 @@ export interface InstallPageCallbacks {
 
 const PHASE_LABELS: Record<InstallPhase, string> = {
   preparing: 'Preparing…',
-  'installing-deps': 'Installing Node.js and npm…',
-  'installing-opencode': 'Installing OpenCode with npm…',
+  'installing-deps': 'Downloading OpenCode…',
+  'installing-opencode': 'Installing OpenCode with the official installer…',
   verifying: 'Verifying…',
   uninstalling: 'Uninstalling…',
   done: 'Complete',

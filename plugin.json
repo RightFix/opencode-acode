@@ -3,7 +3,7 @@
   "id": "com.rightfix.acodeopencode",
   "name": "OpenCode",
   "main": "main.js",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "repository": "https://github.com/RightFix/opencode-acode.git",
   "icon": "icon.png",
   "license": "AGPL-3.0",
@@ -30,5 +30,6 @@
     "name": "RightFix",
     "email": "righteousnessude@gmail.com",
     "github": "https://github.com/RightFix"
-  }
+  },
+  "description": "Install and use OpenCode inside Acode with the official installer. Embeds the OpenCode Web UI with a terminal TUI fallback."
 }

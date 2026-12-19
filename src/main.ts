@@ -1,9 +1,8 @@
 import plugin from '../plugin.json';
-import { NpmInstaller, getExecutor, selectInstallCommand, PATH_EXPORT_COMMAND, buildVersionCommand, buildDiagnosticsCommand, type InstallMode } from './installer';
+import { NpmInstaller, getExecutor, type InstallMode, INSTALL_COMMAND, DIAGNOSE_COMMAND, UNINSTALL_COMMAND, buildRunCommand } from './installer';
 import { InstallPageUI, type PageLike, type ActionStackLike } from './ui/installPage';
 import { OpenCodePageUI } from './ui/opencodePage';
 import { OpenCodeServer } from './server';
-import { buildRunCommand } from './runtime';
 
 interface AcodeAlert {
   (title: string, message: string): void;
@@ -229,7 +228,7 @@ class OpenCodeAlpinePlugin {
         }
         let confirmed = false;
         try {
-          confirmed = await confirm('Cancel installation?', 'The operation will stop. No completion is reported unless npm succeeds.');
+          confirmed = await confirm('Cancel installation?', 'The operation will stop.');
         } catch { /* cancelled */ }
         if (confirmed) {
           await this.installer.cancel();
@@ -311,7 +310,7 @@ class OpenCodeAlpinePlugin {
     this.autoInstalled = true;
     try {
       if (await this.installer.getInstalledVersion().catch(() => null)) return;
-      const confirmed = await confirm('Welcome!', 'OpenCode is not installed. Install it now with npm?');
+      const confirmed = await confirm('Welcome!', 'OpenCode is not installed. Install it now with the official installer?');
       if (!confirmed) {
         toast?.('OpenCode install skipped. Use OpenCode: Install anytime.');
         return;
@@ -344,7 +343,7 @@ class OpenCodeAlpinePlugin {
 
   async installOpenCode(): Promise<void> {
     try {
-      const confirmed = await confirm('Install OpenCode?', 'This installs Node.js/npm if needed, then installs @opencode/cli with npm. Requires internet.');
+      const confirmed = await confirm('Install OpenCode?', 'This downloads and installs the official OpenCode CLI. Requires internet.');
       if (!confirmed) return;
       await this.showInstaller('install');
     } catch (error) {
@@ -360,12 +359,12 @@ class OpenCodeAlpinePlugin {
         return;
       }
       if (getExecutor()) {
-        const confirmed = await confirm('OpenCode is not installed', 'Install it now with npm?');
+        const confirmed = await confirm('OpenCode is not installed', 'Install it now?');
         if (confirmed) await this.showInstaller('install');
         return;
       }
       const term = await terminal.create({ name: 'Check Version' });
-      await terminal.write(term.id, 'opencode --version\r\n');
+      await terminal.write(term.id, `${buildRunCommand('--version')}\r\n`);
     } catch (error) {
       toast?.('Error: ' + String(error));
     }
@@ -373,7 +372,7 @@ class OpenCodeAlpinePlugin {
 
   async updateOpenCode(): Promise<void> {
     try {
-      const confirmed = await confirm('Update OpenCode?', 'This runs npm install -g @opencode/cli@latest.');
+      const confirmed = await confirm('Update OpenCode?', 'This re-runs the official OpenCode installer.');
       if (!confirmed) return;
       await this.showInstaller('update');
     } catch (error) {
@@ -384,7 +383,7 @@ class OpenCodeAlpinePlugin {
   async uninstallOpenCode(): Promise<void> {
     let confirmed: boolean;
     try {
-      confirmed = await confirm('Uninstall OpenCode?', 'This removes OpenCode npm packages and stops the local server.');
+      confirmed = await confirm('Uninstall OpenCode?', 'This removes the opencode command from your PATH and stops the local server.');
     } catch {
       return;
     }
@@ -473,12 +472,8 @@ class OpenCodeAlpinePlugin {
   private async installViaTerminal(): Promise<void> {
     try {
       const term = await terminal.create({ name: 'Install OpenCode' });
-      await terminal.write(term.id, 'apk add --no-cache nodejs npm curl\r\n');
-      await terminal.write(
-        term.id,
-        'npm install -g --loglevel verbose --allow-scripts=@opencode/cli @opencode/cli || npm install -g --loglevel verbose @opencode/cli\r\n',
-      );
-      await terminal.write(term.id, 'opencode --version\r\n');
+      await terminal.write(term.id, `${INSTALL_COMMAND}\r\n`);
+      await terminal.write(term.id, `${buildRunCommand('--version')}\r\n`);
       toast?.('Installing OpenCode in terminal…');
     } catch (error) {
       toast?.('Error: ' + String(error));
@@ -488,7 +483,7 @@ class OpenCodeAlpinePlugin {
   private async uninstallViaTerminal(): Promise<void> {
     try {
       const term = await terminal.create({ name: 'Uninstall OpenCode' });
-      await terminal.write(term.id, 'npm uninstall -g opencode-ai @opencode/cli\r\n');
+      await terminal.write(term.id, `${UNINSTALL_COMMAND}\r\n`);
       toast?.('Uninstalling OpenCode in terminal…');
     } catch (error) {
       toast?.('Uninstall failed: ' + String(error));
@@ -499,7 +494,7 @@ class OpenCodeAlpinePlugin {
     const version = await this.installer.getInstalledVersion().catch(() => null);
     if (!version) {
       if (getExecutor()) {
-        const confirmed = await confirm('OpenCode is not installed', 'Install it now with npm?');
+        const confirmed = await confirm('OpenCode is not installed', 'Install it now?');
         if (confirmed) await this.showInstaller('install');
       } else {
         alert('OpenCode', 'OpenCode is not installed. Use OpenCode: Install first.');
@@ -546,16 +541,15 @@ class OpenCodeAlpinePlugin {
       return;
     }
     const term = await terminal.create({ name: 'OpenCode' });
-    await terminal.write(term.id, `${PATH_EXPORT_COMMAND}\r\n`);
     const cwd = this.getProjectDir();
     if (cwd) await terminal.write(term.id, `cd "${cwd}"\r\n`);
-    await terminal.write(term.id, `${buildRunCommand('opencode', '')}\r\n`);
+    await terminal.write(term.id, `${buildRunCommand('')}\r\n`);
   }
 
   async runDiagnostics(): Promise<void> {
     try {
       const term = await terminal.create({ name: 'OpenCode Diagnose' });
-      await terminal.write(term.id, `${buildDiagnosticsCommand('opencode')}\r\n`);
+      await terminal.write(term.id, `${DIAGNOSE_COMMAND}\r\n`);
       toast?.('OpenCode diagnostics opened');
     } catch (error) {
       alert('Error', String(error));
@@ -600,4 +594,3 @@ if (win.acode) {
   });
 }
 
-export { selectInstallCommand };

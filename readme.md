@@ -1,98 +1,58 @@
-> **NOTE:** To be able to use OpenCode, use keyboard apps that have Ctrl, Alt and Tab like CodeBoard, Hacker's Keyboard and similar apps for the terminal TUI. The embedded Web UI works without them.
-
 # OpenCode for Acode
 
-A plugin to install, launch, and use [OpenCode](https://opencode.ai) inside Acode. It installs OpenCode through npm, then embeds OpenCode's own Web UI in an in-editor page. The terminal TUI remains available as a fallback.
+A plugin to install, launch, and use [OpenCode](https://opencode.ai) inside Acode. It installs OpenCode with the official installer, then embeds OpenCode's own Web UI in an in-editor page. The terminal TUI remains available as a fallback.
 
 ## Features
 
-- npm-based installation: installs Node.js/npm when needed, then `@opencode/cli`
-- Live install log page with cancel/retry and verification
-- Embedded OpenCode Web UI (local server on `127.0.0.1:4123`)
-- Terminal TUI fallback
-- Check version, update, uninstall, and server stop controls
-
-## Requirements
-
-- Acode editor (v290+)
-- Acode terminal / Executor support
-- Internet connection for installation and AI providers
+- Official installer: downloads and installs OpenCode via `curl -fsSL https://opencode.ai/install | bash`
+- Embedded OpenCode Web UI: real OpenCode app served locally and displayed in an Acode page
+- Terminal TUI fallback: open the classic `opencode` terminal session
+- Local server lifecycle: start, stop, restart from the menu
+- Project-aware launch: opens in the active file's project directory when possible
 
 ## Installation
 
-### Option 1: Plugin store
-
-1. Open Acode
-2. Go to **Settings > Plugins**
-3. Search for **OpenCode**
-4. Tap **Install**
-
-### Option 2: Local ZIP
-
-1. Download `dist.zip` from the releases or build from source
-2. Open Acode
-3. Go to **Settings > Plugins**
-4. Click the **+** icon
-5. Select **LOCAL** and choose the downloaded `dist.zip` file
+1. Download `dist.zip` from [Releases](https://github.com/RightFix/opencode-acode/releases).
+2. In Acode: **Settings > Plugins > Add Plugin**.
+3. Select `dist.zip` and confirm.
 
 ## Usage
 
-Access the plugin from the command palette (`Ctrl+Shift+P`) or the side button:
+**Main menu** - tap the OpenCode side button to open the Web UI (starts the local server if needed).
 
-- `OpenCode: Open Web UI` - start the local server and embed OpenCode's Web UI
-- `OpenCode: Open Terminal TUI` - open OpenCode in the terminal
-- `OpenCode: Install` - install Node.js/npm if needed, then install `@opencode/cli` with npm
-- `OpenCode: Check Version` - show installed OpenCode version
-- `OpenCode: Update` - run `npm install -g @opencode/cli@latest`
-- `OpenCode: Uninstall` - stop the server and remove npm packages
-- `OpenCode: Show Menu` - show all actions
+**Commands** (Command Palette):
+- `OpenCode: Open Web UI` - start/open the embedded OpenCode app
+- `OpenCode: Open Terminal TUI` - open the terminal fallback
+- `OpenCode: Check Version` - show the installed version
+- `OpenCode: Install` - run the official OpenCode installer
+- `OpenCode: Diagnose Install` - show curl/command/PATH diagnostics
+- `OpenCode: Update` - re-run the official installer
+- `OpenCode: Uninstall` - stop the server and remove the opencode command
+- `OpenCode: Show Menu` - all actions
 
-## Getting Started
+## How It Works
 
-1. Run **OpenCode: Install** (or accept the first-run prompt)
-2. Watch the install log until verification completes
-3. Tap **Open OpenCode** or use the side button to open the Web UI
-4. Connect a provider in OpenCode and start a session
+This plugin does not bundle the OpenCode binary. It uses the official install command:
 
-## Troubleshooting
+```bash
+curl -fsSL https://opencode.ai/install | bash
+```
 
-- If installation fails, check your internet connection and read the install log
-- If npm blocks lifecycle scripts, the plugin automatically uses `--allow-scripts=@opencode/cli` on npm 11.16.0+
-- If the Web UI does not load, try **OpenCode: Open Terminal TUI**
-- If the server will not start, use **OpenCode: Show Menu > Stop server**, then reopen
-- If install commands fail manually:
-  ```sh
-  apk add --no-cache nodejs npm curl
-  npm install -g --allow-scripts=@opencode/cli @opencode/cli
-  ```
+The installer places `opencode` on your PATH. The plugin then runs:
+
+- `opencode --version` to verify installation
+- `opencode serve --port 4123 --hostname 127.0.0.1` to host the Web UI locally
+- `opencode` in a terminal session for the TUI
 
 ## Development
 
-### Project Structure
-
-```
-opencode-alpine-installer-Acode/
-├── src/
-│   ├── main.ts              # plugin lifecycle, commands, side button
-│   ├── installer.ts         # npm install/update/uninstall orchestration
-│   ├── server.ts            # local OpenCode server lifecycle + auth URL
-│   ├── ui/installPage.ts    # install progress/log page
-│   └── ui/opencodePage.ts   # embedded Web UI page
-├── plugin.json
-├── package.json
-├── esbuild.config.mjs
-├── icon.png
-├── readme.md
-├── changelog.md
-├── LICENSE
-└── dist.zip
+```bash
+npm install
+npm run build
 ```
 
-### Build Commands
-
-- `npm run build` - build the plugin and create `dist.zip`
-- `npm run dev` - development mode with file watching
+`npm run build` builds the plugin and creates `dist.zip`.
 
 ## License
 
-AGPL-3.0
+AGPL-3.0 - see [LICENSE](LICENSE).
