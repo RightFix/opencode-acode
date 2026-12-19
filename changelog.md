@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.1
+
+- Fix install verification and launch when Node/npm are installed but not discoverable on PATH.
+- Locate Node, npm, and the CLI from absolute candidate paths and apk package metadata.
+- Add `OpenCode: Diagnose Install` and include diagnostics in failure messages.
+- Server launch now uses the resolved CLI path; health check no longer depends on curl.
+
 ## 2.1.0
 
 - Replace standalone binary downloader with npm-based installation.

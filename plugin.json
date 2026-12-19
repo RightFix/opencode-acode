@@ -3,13 +3,29 @@
   "id": "com.rightfix.acodeopencode",
   "name": "OpenCode",
   "main": "main.js",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "repository": "https://github.com/RightFix/opencode-acode.git",
   "icon": "icon.png",
   "license": "AGPL-3.0",
-  "keywords": ["opencode", "alpine", "linux", "installer", "AI", "Claude", "GPT", "LLM", "AI assistant", "coding", "development"],
+  "keywords": [
+    "opencode",
+    "alpine",
+    "linux",
+    "installer",
+    "AI",
+    "Claude",
+    "GPT",
+    "LLM",
+    "AI assistant",
+    "coding",
+    "development"
+  ],
   "price": 0,
-  "permissions": ["file:read", "terminal", "internet"],
+  "permissions": [
+    "file:read",
+    "terminal",
+    "internet"
+  ],
   "author": {
     "name": "RightFix",
     "email": "righteousnessude@gmail.com",

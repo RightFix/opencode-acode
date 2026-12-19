@@ -1,3 +1,5 @@
+import { PATH_EXPORT_COMMAND, buildRunCommand } from './runtime';
+
 export const OPENCODE_PORT = 4123;
 export const OPENCODE_HOST = '127.0.0.1';
 export const OPENCODE_BASE_URL = `http://${OPENCODE_HOST}:${OPENCODE_PORT}`;
@@ -53,11 +55,11 @@ function quotePath(path: string): string {
 }
 
 export function buildServerCommand(password: string, cwd: string | null): string {
-  const cd = cwd ? `cd ${quotePath(cwd)} && ` : '';
+  const cd = cwd ? `cd ${quotePath(cwd)}\n` : '';
   // Set both names: current docs use OPENCODE_PASSWORD, older V2 builds use
   // OPENCODE_SERVER_PASSWORD. Values are hex, so they are shell-safe.
-  const env = `env OPENCODE_PASSWORD=${password} OPENCODE_SERVER_PASSWORD=${password}`;
-  return `${cd}${env} opencode serve --port ${OPENCODE_PORT} --hostname ${OPENCODE_HOST}`;
+  const env = `export OPENCODE_PASSWORD=${password}\nexport OPENCODE_SERVER_PASSWORD=${password}\n`;
+  return `${cd}${env}${buildRunCommand('opencode', `serve --port ${OPENCODE_PORT} --hostname ${OPENCODE_HOST}`)}`;
 }
 
 export class OpenCodeServer {
@@ -126,7 +128,12 @@ export class OpenCodeServer {
     const executor = getExecutor();
     if (!executor) return false;
     try {
-      await executor.execute(`curl -fsS -u opencode:${password} ${OPENCODE_BASE_URL}/global/health`, true);
+      const auth = `Buffer.from("opencode:${password}").toString("base64")`;
+      const script = [
+        PATH_EXPORT_COMMAND,
+        `node -e 'const h=require("http");const a=${auth};h.get({host:"${OPENCODE_HOST}",port:${OPENCODE_PORT},path:"/global/health",headers:{Authorization:"Basic "+a}},r=>process.exit(r.statusCode<400?0:1)).on("error",()=>process.exit(1))'`,
+      ].join('\n');
+      await executor.execute(script, true);
       return true;
     } catch {
       return false;

@@ -1,8 +1,9 @@
 import plugin from '../plugin.json';
-import { NpmInstaller, getExecutor, selectInstallCommand, type InstallMode } from './installer';
+import { NpmInstaller, getExecutor, selectInstallCommand, PATH_EXPORT_COMMAND, buildVersionCommand, buildDiagnosticsCommand, type InstallMode } from './installer';
 import { InstallPageUI, type PageLike, type ActionStackLike } from './ui/installPage';
 import { OpenCodePageUI } from './ui/opencodePage';
 import { OpenCodeServer } from './server';
+import { buildRunCommand } from './runtime';
 
 interface AcodeAlert {
   (title: string, message: string): void;
@@ -23,6 +24,7 @@ interface Terminal {
 interface TerminalModule {
   create(options: { name: string }): Promise<Terminal>;
   write(id: string, content: string): Promise<void>;
+  close?(id: string): Promise<void>;
 }
 
 interface AcodeCommand {
@@ -119,8 +121,22 @@ class OpenCodeAlpinePlugin {
     this.installPage = this.createInstallPage();
     this.webPage = this.createWebPage();
     this.setupSideButton();
+    await this.ensureTerminalEnvironment();
 
     if (firstInit) void this.autoInstall();
+  }
+
+  private async ensureTerminalEnvironment(): Promise<void> {
+    try {
+      const native = (globalThis as unknown as {
+        Terminal?: { isInstalled?: () => Promise<boolean> };
+      }).Terminal;
+      if (native?.isInstalled && await native.isInstalled()) return;
+      const term = await terminal.create({ name: 'OpenCode Environment' });
+      if (terminal.close) await terminal.close(term.id);
+    } catch (e) {
+      console.warn('OpenCode: terminal environment check failed', e);
+    }
   }
 
   private getDirectory(filePath: string): string | null {
@@ -281,6 +297,7 @@ class OpenCodeAlpinePlugin {
       { name: 'opencode-update', description: 'OpenCode: Update', exec: () => this.updateOpenCode() },
       { name: 'opencode-uninstall', description: 'OpenCode: Uninstall', exec: () => this.uninstallOpenCode() },
       { name: 'opencode-menu', description: 'OpenCode: Show Menu', exec: () => this.showMenu() },
+      { name: 'opencode-diagnose', description: 'OpenCode: Diagnose Install', exec: () => this.runDiagnostics() },
     ];
     try {
       this.registeredCommands.forEach((cmd) => commands.add(cmd));
@@ -307,7 +324,7 @@ class OpenCodeAlpinePlugin {
 
   async showMenu(): Promise<void> {
     const options = [
-      'Open Web UI', 'Open Terminal TUI', 'Check version', 'Install', 'Update', 'Uninstall', 'Stop server',
+      'Open Web UI', 'Open Terminal TUI', 'Check version', 'Install', 'Update', 'Uninstall', 'Stop server', 'Diagnose install',
     ];
     try {
       const action = await select('OpenCode Menu', options);
@@ -320,6 +337,7 @@ class OpenCodeAlpinePlugin {
         case 'Update': await this.updateOpenCode(); break;
         case 'Uninstall': await this.uninstallOpenCode(); break;
         case 'Stop server': await this.stopServer(); break;
+        case 'Diagnose install': await this.runDiagnostics(); break;
       }
     } catch { /* cancelled */ }
   }
@@ -528,10 +546,20 @@ class OpenCodeAlpinePlugin {
       return;
     }
     const term = await terminal.create({ name: 'OpenCode' });
-    await terminal.write(term.id, 'export PATH="$(npm root -g)/../bin:$PATH"\r\n');
+    await terminal.write(term.id, `${PATH_EXPORT_COMMAND}\r\n`);
     const cwd = this.getProjectDir();
     if (cwd) await terminal.write(term.id, `cd "${cwd}"\r\n`);
-    await terminal.write(term.id, 'opencode\r\n');
+    await terminal.write(term.id, `${buildRunCommand('opencode', '')}\r\n`);
+  }
+
+  async runDiagnostics(): Promise<void> {
+    try {
+      const term = await terminal.create({ name: 'OpenCode Diagnose' });
+      await terminal.write(term.id, `${buildDiagnosticsCommand('opencode')}\r\n`);
+      toast?.('OpenCode diagnostics opened');
+    } catch (error) {
+      alert('Error', String(error));
+    }
   }
 
   async destroy(): Promise<void> {

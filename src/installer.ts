@@ -1,3 +1,7 @@
+import { PATH_EXPORT_COMMAND, RUNTIME_CHECK_COMMAND, buildDiagnosticsCommand, buildVersionCommand } from './runtime';
+
+export { PATH_EXPORT_COMMAND, RUNTIME_CHECK_COMMAND, buildDiagnosticsCommand, buildVersionCommand } from './runtime';
+
 export type InstallMode = 'install' | 'update' | 'uninstall';
 
 export type InstallPhase =
@@ -42,6 +46,8 @@ interface ExecutorLike {
 class CancelledError extends Error {}
 
 const NPM_ALLOW_SCRIPTS_MIN_VERSION = '11.16.0';
+export const INSTALL_DEPS_COMMAND = 'apk add --no-cache nodejs npm';
+const CHECK_COMMAND = buildVersionCommand('opencode');
 const INSTALL_TIMEOUT_MS = 15 * 60 * 1000;
 
 export function getExecutor(): ExecutorLike | null {
@@ -93,13 +99,20 @@ export class NpmInstaller {
     const executor = getExecutor();
     if (!executor) return null;
     try {
-      const out = await executor.execute(
-        'command -v opencode >/dev/null 2>&1 && opencode --version 2>/dev/null | head -n 1',
-        true,
-      );
+      const out = await executor.execute(CHECK_COMMAND, true);
       return cleanLines(out).pop() || null;
     } catch {
       return null;
+    }
+  }
+
+  async getDiagnostics(): Promise<string> {
+    const executor = getExecutor();
+    if (!executor) return 'Executor unavailable';
+    try {
+      return String(await executor.execute(buildDiagnosticsCommand('opencode'), true) ?? '');
+    } catch (e) {
+      return e instanceof Error ? e.message : String(e);
     }
   }
 
@@ -140,16 +153,25 @@ export class NpmInstaller {
     };
 
     try {
-      progress('preparing', 'Checking the Alpine runtime…');
+      progress('preparing', 'Checking Node.js and npm…');
       let npmVersion = '';
       try {
-        npmVersion = lastLine(
-          await executor.execute('command -v npm >/dev/null 2>&1 && command -v curl >/dev/null 2>&1 && npm -v', true),
-          '',
-        );
+        npmVersion = lastLine(await executor.execute(RUNTIME_CHECK_COMMAND, true), '');
       } catch {
-        await this.stream(executor, 'apk add --no-cache --verbose nodejs npm curl', 'installing-deps', handlers);
-        npmVersion = lastLine(await executor.execute('npm -v', true), '');
+        npmVersion = '';
+      }
+      if (!npmVersion) {
+        await this.stream(executor, INSTALL_DEPS_COMMAND, 'installing-deps', handlers);
+        progress('preparing', 'Re-checking Node.js and npm…');
+        try {
+          npmVersion = lastLine(await executor.execute(RUNTIME_CHECK_COMMAND, true), '');
+        } catch {
+          npmVersion = '';
+        }
+        if (!npmVersion) {
+          const diagnostics = await this.getDiagnostics();
+          throw new Error(`Node.js and npm could not be verified after installing dependencies.\n${diagnostics}`);
+        }
       }
 
       const command = selectInstallCommand(npmVersion);
@@ -158,7 +180,8 @@ export class NpmInstaller {
       progress('verifying', 'Checking the installed CLI…');
       const version = await this.getInstalledVersion();
       if (!version) {
-        throw new Error('OpenCode installed but `opencode --version` could not be verified.');
+        const diagnostics = await this.getDiagnostics();
+        throw new Error(`OpenCode installed but \`opencode --version\` could not be verified.\n${diagnostics}`);
       }
       return { success: true, version };
     } catch (e) {
