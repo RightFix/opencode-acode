@@ -1,4 +1,6 @@
 # Changelog
+## 2.2.2
+- Resolved installation bugs.
 
 ## 2.2.1
 
