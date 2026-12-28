@@ -1,4 +1,7 @@
 # Changelog
+## 2.2.3
+- Added a safety-net to install curl before the opencode package.
+
 ## 2.2.2
 - Resolved installation bugs.
 

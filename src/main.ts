@@ -202,7 +202,7 @@ class OpenCodePlugin {
         return;
       }
       const term = await terminal.create({ name: 'Install opencode' });
-      await terminal.write(term.id, 'curl -fsSL https://opencode.ai/v2/install | bash\r\n');
+      await terminal.write(term.id, 'apk add curl && curl -fsSL https://opencode.ai/v2/install | bash\r\n');
       await terminal.write(term.id, `${this.app} --version\r\n`);
       await terminal.write(term.id, 'exit \r\n');
       this.autoInstalled = true;
@@ -215,7 +215,7 @@ class OpenCodePlugin {
   async installopencode(): Promise<void> {
     try {
       const term = await terminal.create({ name: 'Install opencode' });
-      await terminal.write(term.id, 'curl -fsSL https://opencode.ai/v2/install | bash\r\n');
+      await terminal.write(term.id, 'apk add curl && curl -fsSL https://opencode.ai/v2/install | bash\r\n');
       await terminal.write(term.id, `${this.app} --version\r\n`);
       await terminal.write(term.id, 'exit \r\n');
       toast?.('Installing OpenCode...');
